@@ -174,9 +174,11 @@ pub struct ClipForgeApp {
 
     pub summary: ProjectSummary,
     pub gen_status: GeneratorStatus,
+    pub hardware: HardwareSnapshot,
     pub sfx_catalog: Vec<SfxItem>,
     pub ws_connected: bool,
     pub last_gen_poll: Instant,
+    pub last_hw_poll: Instant,
 
     // Navigation & Selection
     pub ui_mode: UiMode,
@@ -301,6 +303,35 @@ pub struct ClipForgeApp {
     pub show_cast_modal: bool,
     pub show_storyboard_modal: bool,
     pub show_render_modal: bool,
+    pub show_downloads_popover: bool,
+    pub downloads_circle_rect: Option<egui::Rect>,
+    pub downloads_tab: usize,
+    pub expanded_download_logs: HashSet<String>,
+    pub dl_speed_limit_buf: String,
+    pub dl_custom_dir_buf: String,
+    pub dl_settings_synced: bool,
+    pub show_hardware_popover: bool,
+    pub hardware_circle_rect: Option<egui::Rect>,
+    pub hardware_tab: usize,
+    pub hw_compat_filter: String,
+    // Resource Manager UI state (3 display modes, 7 tabs, settings gear, interactive checker)
+    pub rm_display_mode: String,        // "floating" | "docked" | "expanded"
+    pub rm_pinned: bool,
+    pub rm_show_settings: bool,
+    pub rm_graph_range: String,         // "60s" | "5m" | "15m" | "1h" | "24h" | "session"
+    pub rm_visible_lines: [bool; 6],    // [gpu, vram, cpu, ram, temp, power]
+    pub rm_model_filter: String,        // "all" | "loaded" | "installed"
+    pub rm_proc_filter: String,         // "all" | "generation" | "download" | "service"
+    pub rm_confirm_stop: Option<(String, String)>, // (proc_id, display_name)
+    pub rm_compat_model_id: String,
+    pub rm_compat_res: String,
+    pub rm_compat_batch: u32,
+    pub rm_compat_frames: u32,
+    pub rm_compat_offload: bool,
+    pub rm_compat_eval: Option<InteractiveCompatResult>,
+    pub rm_export_preview: Option<(String, String)>,
+    pub rm_card_order: Vec<usize>,
+    pub rm_collapsed_hw: HashSet<String>,
 
     // CivitAI Browser State
     pub civitai_url_buf: String,
@@ -353,6 +384,7 @@ impl ClipForgeApp {
 
         api.send(ApiCommand::RefreshState);
         api.send(ApiCommand::RefreshGenStatus);
+        api.send(ApiCommand::RefreshHardware);
         api.send(ApiCommand::LoadSfxCatalog);
 
         Self {
@@ -361,9 +393,11 @@ impl ClipForgeApp {
             player,
             summary: ProjectSummary::default(),
             gen_status: GeneratorStatus::default(),
+            hardware: HardwareSnapshot::default(),
             sfx_catalog: Vec::new(),
             ws_connected: false,
             last_gen_poll: Instant::now(),
+            last_hw_poll: Instant::now(),
             ui_mode: UiMode::Simple,
             simple_intent: SimpleIntent::Photo,
             simple_unfiltered: false,
@@ -475,6 +509,34 @@ impl ClipForgeApp {
             show_cast_modal: false,
             show_storyboard_modal: false,
             show_render_modal: false,
+            show_downloads_popover: false,
+            downloads_circle_rect: None,
+            downloads_tab: 0,
+            expanded_download_logs: HashSet::new(),
+            dl_speed_limit_buf: "0".into(),
+            dl_custom_dir_buf: String::new(),
+            dl_settings_synced: false,
+            show_hardware_popover: false,
+            hardware_circle_rect: None,
+            hardware_tab: 0,
+            hw_compat_filter: "all".into(),
+            rm_display_mode: "floating".into(),
+            rm_pinned: false,
+            rm_show_settings: false,
+            rm_graph_range: "60s".into(),
+            rm_visible_lines: [true, true, true, true, false, false],
+            rm_model_filter: "all".into(),
+            rm_proc_filter: "all".into(),
+            rm_confirm_stop: None,
+            rm_compat_model_id: "wan22_i2v".into(),
+            rm_compat_res: "1024x1024".into(),
+            rm_compat_batch: 1,
+            rm_compat_frames: 49,
+            rm_compat_offload: false,
+            rm_compat_eval: None,
+            rm_export_preview: None,
+            rm_card_order: vec![0, 1, 2, 3, 4, 5],
+            rm_collapsed_hw: HashSet::new(),
             civitai_url_buf: String::new(),
             civitai_search_buf: String::new(),
             civitai_type_filter: "All".into(),
@@ -898,7 +960,41 @@ impl ClipForgeApp {
                             self.simple_selected = Some(SimpleAsset::Image(g.filename));
                         }
                     }
+                    if !self.dl_settings_synced {
+                        self.dl_speed_limit_buf = if st.downloads.settings.speed_limit_mbps > 0.0 {
+                            format!("{:.1}", st.downloads.settings.speed_limit_mbps)
+                        } else {
+                            "0".into()
+                        };
+                        self.dl_custom_dir_buf = st.downloads.settings.custom_destination.clone();
+                        self.dl_settings_synced = true;
+                    }
+                    if st.hardware.readings.timestamp > 0.0 && self.hardware.backends.is_empty() {
+                        let prev_compat = self.hardware.compatibility.clone();
+                        let prev_warn = self.hardware.compat_warning_count;
+                        let prev_tight = self.hardware.compat_tight_count;
+                        self.hardware = st.hardware.clone();
+                        if self.hardware.compatibility.is_empty() && !prev_compat.is_empty() {
+                            self.hardware.compatibility = prev_compat;
+                            self.hardware.compat_warning_count = prev_warn;
+                            self.hardware.compat_tight_count = prev_tight;
+                        }
+                    } else if st.hardware.readings.timestamp > 0.0 {
+                        // Keep full Resource Manager sections intact while refreshing live readings
+                        self.hardware.readings = st.hardware.readings.clone();
+                        self.hardware.specs = st.hardware.specs.clone();
+                        self.hardware.history = st.hardware.history.clone();
+                    }
                     self.gen_status = st;
+                }
+                ApiEvent::HardwareUpdated(hw) => {
+                    self.hardware = hw;
+                }
+                ApiEvent::CompatChecked(res) => {
+                    self.rm_compat_eval = Some(res);
+                }
+                ApiEvent::DiagnosticsExported { filename, content } => {
+                    self.rm_export_preview = Some((filename, content));
                 }
                 ApiEvent::SfxCatalogLoaded(items) => {
                     self.sfx_catalog = items;
@@ -1072,31 +1168,33 @@ impl ClipForgeApp {
                 let step = if i.modifiers.shift { 1.0 } else { 0.1 };
                 self.player.seek_to(self.player.playhead_sec + step, active_dur);
             }
-            if i.key_pressed(egui::Key::S) && !i.modifiers.ctrl {
-                if let Some(cid) = match &self.selected {
-                    Some(SelectedEntity::Clip(id)) => Some(id.clone()),
-                    _ => active_clip_at(&self.summary.schedule, self.player.playhead_sec).map(|c| c.clip_id.clone()),
-                } {
-                    self.api.send(ApiCommand::SplitClip {
-                        clip_id: cid,
-                        timeline_sec: self.player.playhead_sec,
-                    });
-                }
-            }
-            if (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) && !self.lightbox.open {
-                if let Some(sel) = self.selected.take() {
-                    match sel {
-                        SelectedEntity::Clip(id) => self.api.send(ApiCommand::RemoveClip(id)),
-                        SelectedEntity::Subtitle(id) => self.api.send(ApiCommand::RemoveSubtitle(id)),
-                        SelectedEntity::Sfx(id) => self.api.send(ApiCommand::RemoveAudioOverlay(id)),
+            if self.ui_mode == UiMode::Pro {
+                if i.key_pressed(egui::Key::S) && !i.modifiers.ctrl {
+                    if let Some(cid) = match &self.selected {
+                        Some(SelectedEntity::Clip(id)) => Some(id.clone()),
+                        _ => active_clip_at(&self.summary.schedule, self.player.playhead_sec).map(|c| c.clip_id.clone()),
+                    } {
+                        self.api.send(ApiCommand::SplitClip {
+                            clip_id: cid,
+                            timeline_sec: self.player.playhead_sec,
+                        });
                     }
                 }
-            }
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
-                self.api.send(ApiCommand::Undo);
-            }
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::Y) {
-                self.api.send(ApiCommand::Redo);
+                if (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) && !self.lightbox.open {
+                    if let Some(sel) = self.selected.take() {
+                        match sel {
+                            SelectedEntity::Clip(id) => self.api.send(ApiCommand::RemoveClip(id)),
+                            SelectedEntity::Subtitle(id) => self.api.send(ApiCommand::RemoveSubtitle(id)),
+                            SelectedEntity::Sfx(id) => self.api.send(ApiCommand::RemoveAudioOverlay(id)),
+                        }
+                    }
+                }
+                if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
+                    self.api.send(ApiCommand::Undo);
+                }
+                if i.modifiers.ctrl && i.key_pressed(egui::Key::Y) {
+                    self.api.send(ApiCommand::Redo);
+                }
             }
         });
     }
@@ -1143,11 +1241,15 @@ impl eframe::App for ClipForgeApp {
             .jobs
             .iter()
             .any(|j| j.status == "running" || j.status == "queued");
-        let active_dls = self
-            .gen_status
-            .models
-            .values()
-            .any(|m| m.download.as_ref().map(|d| d.status == "downloading").unwrap_or(false))
+        let active_dls = self.gen_status.downloads.active_count > 0
+            || self.gen_status.downloads.queued_count > 0
+            || self.gen_status.downloads.retrying_count > 0
+            || self.gen_status.downloads.shutdown.countdown_active
+            || self
+                .gen_status
+                .models
+                .values()
+                .any(|m| m.download.as_ref().map(|d| d.status == "downloading").unwrap_or(false))
             || self
                 .gen_status
                 .civitai
@@ -1163,7 +1265,29 @@ impl eframe::App for ClipForgeApp {
             self.last_gen_poll = Instant::now();
             self.api.send(ApiCommand::RefreshGenStatus);
         }
-        ctx.request_repaint_after(Duration::from_millis(if active_jobs || active_dls { 350 } else { 1000 }));
+        let mon = &self.hardware.monitoring;
+        let base_ms = mon.refresh_ms.clamp(250, 10000);
+        let hw_ms = if self.show_hardware_popover || self.hardware.benchmarks.running {
+            base_ms
+        } else if mon.reduce_when_closed {
+            base_ms.max(2500)
+        } else {
+            base_ms
+        };
+        if mon.enabled && !mon.paused && self.last_hw_poll.elapsed() >= Duration::from_millis(hw_ms) {
+            self.last_hw_poll = Instant::now();
+            self.api.send(ApiCommand::RefreshResources {
+                range: self.rm_graph_range.clone(),
+            });
+        }
+        let repaint_ms = if self.show_hardware_popover && hw_ms <= 500 {
+            200
+        } else if active_jobs || active_dls || self.show_hardware_popover || self.hardware.benchmarks.running {
+            350
+        } else {
+            1000
+        };
+        ctx.request_repaint_after(Duration::from_millis(repaint_ms));
 
         // Prune expired toasts
         self.toasts.retain(|t| t.created.elapsed() < Duration::from_secs(4));

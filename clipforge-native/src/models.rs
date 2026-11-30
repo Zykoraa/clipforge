@@ -324,7 +324,1263 @@ pub struct GeneratorStatus {
     #[serde(default)]
     pub starter_packs: Vec<StarterPack>,
     #[serde(default)]
+    pub downloads: DownloadsSummary,
+    #[serde(default)]
+    pub hardware: HardwareSnapshot,
+    #[serde(default)]
     pub civitai: CivitaiStatus,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HardwareSnapshot {
+    #[serde(default)]
+    pub specs: HardwareSpecs,
+    #[serde(default)]
+    pub readings: HardwareReadings,
+    #[serde(default)]
+    pub history: HardwareHistorySeries,
+    #[serde(default)]
+    pub settings: HardwareProfileSettings,
+    #[serde(default)]
+    pub monitoring: MonitoringSettingsInfo,
+    #[serde(default)]
+    pub profiles: Vec<HardwareProfileMeta>,
+    #[serde(default)]
+    pub memory_mgmt: MemoryMgmtStatus,
+    #[serde(default)]
+    pub benchmarks: HardwareBenchmarks,
+    #[serde(default)]
+    pub compatibility: Vec<ModelCompatItem>,
+    #[serde(default)]
+    pub compat_warning_count: usize,
+    #[serde(default)]
+    pub compat_tight_count: usize,
+    #[serde(default)]
+    pub detailed_hardware: DetailedHardwareState,
+    #[serde(default)]
+    pub ai_summary: AiGenerationSummary,
+    #[serde(default)]
+    pub health: SystemHealthState,
+    #[serde(default)]
+    pub models_state: ResourceModelsState,
+    #[serde(default)]
+    pub processes_state: ResourceProcessesState,
+    #[serde(default)]
+    pub backends: Vec<AccelBackendItem>,
+    #[serde(default)]
+    pub dependencies: Vec<DependencyCheckItem>,
+    #[serde(default)]
+    pub history_window: HistoryWindow,
+    #[serde(default)]
+    pub statistics: SessionStatistics,
+    #[serde(default)]
+    pub events: Vec<SystemEventEntry>,
+    #[serde(default)]
+    pub last_diagnostics: Option<DiagnosticReport>,
+    #[serde(default)]
+    pub telemetry_status: TelemetryStatusInfo,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetectedGpuInfo {
+    #[serde(default)]
+    pub vendor: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub driver_version: String,
+    #[serde(default)]
+    pub vram_total_mb: Option<f64>,
+    #[serde(default)]
+    pub is_discrete: bool,
+    #[serde(default)]
+    pub unified_memory: bool,
+    #[serde(default)]
+    pub is_primary: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HardwareSpecs {
+    #[serde(default)]
+    pub gpu_name: String,
+    #[serde(default)]
+    pub gpu_vendor: String,
+    #[serde(default)]
+    pub gpu_provider: String,
+    #[serde(default)]
+    pub gpu_available: bool,
+    #[serde(default)]
+    pub gpu_driver: String,
+    #[serde(default)]
+    pub gpu_unified_memory: bool,
+    #[serde(default)]
+    pub vram_total_gb: Option<f64>,
+    #[serde(default)]
+    pub gpus: Vec<DetectedGpuInfo>,
+    #[serde(default)]
+    pub cpu_name: String,
+    #[serde(default)]
+    pub cpu_threads: usize,
+    #[serde(default)]
+    pub cpu_provider: String,
+    #[serde(default)]
+    pub ram_total_gb: Option<f64>,
+    #[serde(default)]
+    pub ram_provider: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub hardware_tier: String,
+    #[serde(default)]
+    pub recommended_profile: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct StorageDriveInfo {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub volume: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub used_gb: f64,
+    #[serde(default)]
+    pub free_gb: f64,
+    #[serde(default)]
+    pub total_gb: f64,
+    #[serde(default)]
+    pub pct: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HardwareReadings {
+    #[serde(default)]
+    pub gpu_util_pct: Option<f64>,
+    #[serde(default)]
+    pub vram_used_gb: Option<f64>,
+    #[serde(default)]
+    pub vram_total_gb: Option<f64>,
+    #[serde(default)]
+    pub vram_used_mb: Option<f64>,
+    #[serde(default)]
+    pub vram_total_mb: Option<f64>,
+    #[serde(default)]
+    pub vram_pct: Option<f64>,
+    #[serde(default)]
+    pub gpu_temp_c: Option<f64>,
+    #[serde(default)]
+    pub gpu_power_w: Option<f64>,
+    #[serde(default)]
+    pub gpu_power_limit_w: Option<f64>,
+    #[serde(default)]
+    pub gpu_fan_pct: Option<f64>,
+    #[serde(default)]
+    pub gpu_fan_rpm: Option<u32>,
+    #[serde(default)]
+    pub shared_vram_used_mb: Option<f64>,
+    #[serde(default)]
+    pub gpu_core_clock_mhz: Option<u32>,
+    #[serde(default)]
+    pub gpu_mem_clock_mhz: Option<u32>,
+    #[serde(default)]
+    pub gpu_hotspot_temp_c: Option<f64>,
+    #[serde(default)]
+    pub gpu_thermal_throttling: Option<bool>,
+    #[serde(default)]
+    pub gpu_vendor: String,
+    #[serde(default)]
+    pub gpu_provider: String,
+    #[serde(default)]
+    pub gpu_unavailable_notes: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub cpu_util_pct: Option<f64>,
+    #[serde(default)]
+    pub cpu_clock_mhz: Option<u32>,
+    #[serde(default)]
+    pub cpu_power_w: Option<f64>,
+    #[serde(default)]
+    pub cpu_provider: String,
+    #[serde(default)]
+    pub cpu_temp_c: Option<f64>,
+    #[serde(default)]
+    pub cpu_temp_source: String,
+    #[serde(default)]
+    pub ram_used_gb: Option<f64>,
+    #[serde(default)]
+    pub ram_total_gb: Option<f64>,
+    #[serde(default)]
+    pub ram_pct: Option<f64>,
+    #[serde(default)]
+    pub ram_provider: String,
+    #[serde(default)]
+    pub disk_read_mbps: Option<f64>,
+    #[serde(default)]
+    pub disk_write_mbps: Option<f64>,
+    #[serde(default)]
+    pub net_down_mbps: Option<f64>,
+    #[serde(default)]
+    pub net_up_mbps: Option<f64>,
+    #[serde(default)]
+    pub storage: Vec<StorageDriveInfo>,
+    #[serde(default)]
+    pub timestamp: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HardwareHistorySeries {
+    #[serde(default)]
+    pub gpu_util: Vec<Option<f32>>,
+    #[serde(default)]
+    pub vram_pct: Vec<Option<f32>>,
+    #[serde(default)]
+    pub cpu_util: Vec<Option<f32>>,
+    #[serde(default)]
+    pub ram_pct: Vec<Option<f32>>,
+    #[serde(default)]
+    pub gpu_temp: Vec<Option<f32>>,
+    #[serde(default)]
+    pub gpu_power: Vec<Option<f32>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HardwareProfileSettings {
+    #[serde(default = "default_auto_str")]
+    pub profile: String,
+    #[serde(default = "default_auto_str")]
+    pub vram_mode: String,
+    #[serde(default = "default_reserve_gb")]
+    pub reserve_vram_gb: f64,
+    #[serde(default)]
+    pub auto_free_after_job: bool,
+    #[serde(default = "default_free_pct")]
+    pub auto_free_vram_pct: f64,
+    #[serde(default)]
+    pub auto_free_idle_sec: u64,
+    #[serde(default)]
+    pub preferred_gpu_index: Option<usize>,
+    #[serde(default = "default_reserved_ram_gb")]
+    pub reserved_ram_gb: f64,
+    #[serde(default = "default_one_usize")]
+    pub max_concurrent_jobs: usize,
+    #[serde(default)]
+    pub pause_queue_on_high_vram: bool,
+    #[serde(default)]
+    pub enable_cpu_offload: bool,
+    #[serde(default = "default_cache_gb")]
+    pub max_cache_gb: f64,
+    #[serde(default = "default_min_disk_gb")]
+    pub min_free_disk_gb: f64,
+    #[serde(default)]
+    pub pinned_models: Vec<String>,
+}
+
+fn default_auto_str() -> String { "auto".into() }
+fn default_reserve_gb() -> f64 { 2.0 }
+fn default_free_pct() -> f64 { 92.0 }
+fn default_reserved_ram_gb() -> f64 { 8.0 }
+fn default_one_usize() -> usize { 1 }
+fn default_cache_gb() -> f64 { 20.0 }
+fn default_min_disk_gb() -> f64 { 15.0 }
+fn default_refresh_ms() -> u64 { 1000 }
+fn default_temp_unit() -> String { "C".into() }
+fn default_mem_unit() -> String { "GB".into() }
+fn default_ring_metric() -> String { "gpu".into() }
+fn default_density() -> String { "comfortable".into() }
+fn default_disp_mode() -> String { "floating".into() }
+
+impl Default for HardwareProfileSettings {
+    fn default() -> Self {
+        Self {
+            profile: "auto".into(),
+            vram_mode: "auto".into(),
+            reserve_vram_gb: 2.0,
+            auto_free_after_job: false,
+            auto_free_vram_pct: 92.0,
+            auto_free_idle_sec: 0,
+            preferred_gpu_index: None,
+            reserved_ram_gb: 8.0,
+            max_concurrent_jobs: 1,
+            pause_queue_on_high_vram: false,
+            enable_cpu_offload: false,
+            max_cache_gb: 20.0,
+            min_free_disk_gb: 15.0,
+            pinned_models: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MonitoringSettingsInfo {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default = "default_refresh_ms")]
+    pub refresh_ms: u64,
+    #[serde(default = "default_true")]
+    pub reduce_when_closed: bool,
+    #[serde(default = "default_true")]
+    pub reduce_when_idle: bool,
+    #[serde(default = "default_true")]
+    pub history_enabled: bool,
+    #[serde(default)]
+    pub history_retention_hours: u32,
+    #[serde(default)]
+    pub warn_gpu_pct: f64,
+    #[serde(default)]
+    pub warn_vram_pct: f64,
+    #[serde(default)]
+    pub warn_cpu_pct: f64,
+    #[serde(default)]
+    pub warn_ram_pct: f64,
+    #[serde(default)]
+    pub warn_temp_c: f64,
+    #[serde(default)]
+    pub warn_storage_gb: f64,
+    #[serde(default)]
+    pub warn_cooldown_sec: u32,
+    #[serde(default = "default_true")]
+    pub show_toolbar_warnings: bool,
+    #[serde(default)]
+    pub desktop_notifications: bool,
+    #[serde(default = "default_temp_unit")]
+    pub temp_unit: String,
+    #[serde(default = "default_mem_unit")]
+    pub mem_unit: String,
+    #[serde(default = "default_ring_metric")]
+    pub ring_metric: String,
+    #[serde(default = "default_density")]
+    pub density: String,
+    #[serde(default)]
+    pub reduced_motion: bool,
+    #[serde(default = "default_disp_mode")]
+    pub default_display_mode: String,
+    #[serde(default = "default_true")]
+    pub remember_layout: bool,
+}
+
+impl Default for MonitoringSettingsInfo {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            paused: false,
+            refresh_ms: 1000,
+            reduce_when_closed: true,
+            reduce_when_idle: true,
+            history_enabled: true,
+            history_retention_hours: 24,
+            warn_gpu_pct: 95.0,
+            warn_vram_pct: 88.0,
+            warn_cpu_pct: 92.0,
+            warn_ram_pct: 88.0,
+            warn_temp_c: 83.0,
+            warn_storage_gb: 15.0,
+            warn_cooldown_sec: 60,
+            show_toolbar_warnings: true,
+            desktop_notifications: false,
+            temp_unit: "C".into(),
+            mem_unit: "GB".into(),
+            ring_metric: "gpu".into(),
+            density: "comfortable".into(),
+            reduced_motion: false,
+            default_display_mode: "floating".into(),
+            remember_layout: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetailedGpuItem {
+    #[serde(default)]
+    pub index: usize,
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub is_primary: bool,
+    #[serde(default)]
+    pub is_discrete: bool,
+    #[serde(default)]
+    pub unified_memory: bool,
+    #[serde(default)]
+    pub vendor: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub driver_version: String,
+    #[serde(default)]
+    pub architecture: String,
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub util_pct: Option<f64>,
+    #[serde(default)]
+    pub mem_ctrl_util_pct: Option<f64>,
+    #[serde(default)]
+    pub encoder_util_pct: Option<f64>,
+    #[serde(default)]
+    pub decoder_util_pct: Option<f64>,
+    #[serde(default)]
+    pub vram_used_mb: Option<f64>,
+    #[serde(default)]
+    pub vram_total_mb: Option<f64>,
+    #[serde(default)]
+    pub vram_pct: Option<f64>,
+    #[serde(default)]
+    pub shared_vram_used_mb: Option<f64>,
+    #[serde(default)]
+    pub core_clock_mhz: Option<u32>,
+    #[serde(default)]
+    pub mem_clock_mhz: Option<u32>,
+    #[serde(default)]
+    pub temp_c: Option<f64>,
+    #[serde(default)]
+    pub hotspot_temp_c: Option<f64>,
+    #[serde(default)]
+    pub mem_temp_c: Option<f64>,
+    #[serde(default)]
+    pub power_w: Option<f64>,
+    #[serde(default)]
+    pub power_limit_w: Option<f64>,
+    #[serde(default)]
+    pub fan_pct: Option<f64>,
+    #[serde(default)]
+    pub fan_rpm: Option<u32>,
+    #[serde(default)]
+    pub thermal_throttling: Option<bool>,
+    #[serde(default)]
+    pub power_throttling: Option<bool>,
+    #[serde(default)]
+    pub throttle_reasons: Vec<String>,
+    #[serde(default)]
+    pub pcie_info: String,
+    #[serde(default)]
+    pub supported_backends: Vec<String>,
+    #[serde(default)]
+    pub history_util: Vec<Option<f32>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetailedCpuInfo {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub architecture: String,
+    #[serde(default)]
+    pub physical_cores: Option<usize>,
+    #[serde(default)]
+    pub logical_threads: usize,
+    #[serde(default)]
+    pub util_pct: Option<f64>,
+    #[serde(default)]
+    pub per_core_util: Vec<f64>,
+    #[serde(default)]
+    pub clock_mhz: Option<u32>,
+    #[serde(default)]
+    pub temp_c: Option<f64>,
+    #[serde(default)]
+    pub temp_source: String,
+    #[serde(default)]
+    pub power_w: Option<f64>,
+    #[serde(default)]
+    pub instruction_sets: Vec<String>,
+    #[serde(default)]
+    pub provider: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetailedMemoryInfo {
+    #[serde(default)]
+    pub used_gb: Option<f64>,
+    #[serde(default)]
+    pub total_gb: Option<f64>,
+    #[serde(default)]
+    pub available_gb: Option<f64>,
+    #[serde(default)]
+    pub committed_gb: Option<f64>,
+    #[serde(default)]
+    pub cached_gb: Option<f64>,
+    #[serde(default)]
+    pub swap_used_gb: Option<f64>,
+    #[serde(default)]
+    pub swap_total_gb: Option<f64>,
+    #[serde(default)]
+    pub pct: Option<f64>,
+    #[serde(default)]
+    pub pressure: String,
+    #[serde(default)]
+    pub speed_mhz: Option<u32>,
+    #[serde(default)]
+    pub mem_type: String,
+    #[serde(default)]
+    pub provider: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct StorageFolderInfo {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub size_gb: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetailedStorageInfo {
+    #[serde(default)]
+    pub drives: Vec<StorageDriveInfo>,
+    #[serde(default)]
+    pub read_mbps: Option<f64>,
+    #[serde(default)]
+    pub write_mbps: Option<f64>,
+    #[serde(default)]
+    pub folders: Vec<StorageFolderInfo>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetailedNetworkInfo {
+    #[serde(default)]
+    pub adapter: String,
+    #[serde(default)]
+    pub connection_type: String,
+    #[serde(default)]
+    pub download_mbps: Option<f64>,
+    #[serde(default)]
+    pub upload_mbps: Option<f64>,
+    #[serde(default)]
+    pub clipforge_download_mbps: f64,
+    #[serde(default)]
+    pub backend_latency_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DetailedHardwareState {
+    #[serde(default)]
+    pub gpus: Vec<DetailedGpuItem>,
+    #[serde(default)]
+    pub cpu: DetailedCpuInfo,
+    #[serde(default)]
+    pub memory: DetailedMemoryInfo,
+    #[serde(default)]
+    pub storage: DetailedStorageInfo,
+    #[serde(default)]
+    pub network: DetailedNetworkInfo,
+    #[serde(default)]
+    pub reported_total_power_w: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AiGenerationSummary {
+    #[serde(default)]
+    pub loaded_models: usize,
+    #[serde(default)]
+    pub active_jobs: usize,
+    #[serde(default)]
+    pub queued_jobs: usize,
+    #[serde(default)]
+    pub active_backend: String,
+    #[serde(default)]
+    pub selected_gpu: String,
+    #[serde(default)]
+    pub total_model_vram_gb: f64,
+    #[serde(default)]
+    pub available_gen_vram_gb: Option<f64>,
+    #[serde(default)]
+    pub last_gen_speed: Option<String>,
+    #[serde(default)]
+    pub profile: String,
+    #[serde(default)]
+    pub comfyui_online: bool,
+    #[serde(default)]
+    pub comfyui_latency_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HealthWarningItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub severity: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub action_id: String,
+    #[serde(default)]
+    pub action_label: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SystemHealthState {
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub level: String,
+    #[serde(default)]
+    pub warnings: Vec<HealthWarningItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ResourceModelItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub architecture: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub file_path: String,
+    #[serde(default)]
+    pub file_size_gb: Option<f64>,
+    #[serde(default)]
+    pub parameter_count: String,
+    #[serde(default)]
+    pub quantization: String,
+    #[serde(default)]
+    pub precision: String,
+    #[serde(default)]
+    pub host_gpu: String,
+    #[serde(default)]
+    pub vram_mb: Option<f64>,
+    #[serde(default)]
+    pub ram_mb: Option<f64>,
+    #[serde(default)]
+    pub memory_source: String,
+    #[serde(default)]
+    pub cpu_offloaded: bool,
+    #[serde(default)]
+    pub last_used_sec_ago: Option<f64>,
+    #[serde(default)]
+    pub associated_jobs: Vec<String>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub protected_active: bool,
+    #[serde(default)]
+    pub installed: bool,
+    #[serde(default)]
+    pub alternatives: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ResourceModelsState {
+    #[serde(default)]
+    pub loaded_count: usize,
+    #[serde(default)]
+    pub installed_count: usize,
+    #[serde(default)]
+    pub total_catalog_count: usize,
+    #[serde(default)]
+    pub attributed_model_vram_mb: f64,
+    #[serde(default)]
+    pub other_allocations_mb: Option<f64>,
+    #[serde(default)]
+    pub total_vram_used_mb: Option<f64>,
+    #[serde(default)]
+    pub total_vram_mb: Option<f64>,
+    #[serde(default)]
+    pub selective_unload_note: String,
+    #[serde(default)]
+    pub items: Vec<ResourceModelItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ResourceProcessItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub assigned_gpu: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub progress_pct: Option<f64>,
+    #[serde(default)]
+    pub cpu_pct: Option<f64>,
+    #[serde(default)]
+    pub gpu_pct: Option<f64>,
+    #[serde(default)]
+    pub ram_mb: Option<f64>,
+    #[serde(default)]
+    pub vram_mb: Option<f64>,
+    #[serde(default)]
+    pub elapsed_sec: Option<f64>,
+    #[serde(default)]
+    pub eta_sec: Option<f64>,
+    #[serde(default)]
+    pub backend: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub can_cancel: bool,
+    #[serde(default)]
+    pub can_pause: bool,
+    #[serde(default)]
+    pub can_resume: bool,
+    #[serde(default)]
+    pub can_force_stop: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ResourceProcessesState {
+    #[serde(default)]
+    pub active_jobs: usize,
+    #[serde(default)]
+    pub queued_jobs: usize,
+    #[serde(default)]
+    pub active_downloads: usize,
+    #[serde(default)]
+    pub total_count: usize,
+    #[serde(default)]
+    pub items: Vec<ResourceProcessItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AccelBackendItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DependencyCheckItem {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct InteractiveCompatResult {
+    #[serde(default)]
+    pub model_id: String,
+    #[serde(default)]
+    pub model_name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub verdict: String,
+    #[serde(default)]
+    pub verdict_label: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub est_vram_min_gb: Option<f64>,
+    #[serde(default)]
+    pub est_vram_max_gb: Option<f64>,
+    #[serde(default)]
+    pub est_ram_gb: Option<f64>,
+    #[serde(default)]
+    pub disk_gb: Option<f64>,
+    #[serde(default)]
+    pub gpu_total_vram_gb: Option<f64>,
+    #[serde(default)]
+    pub gpu_free_vram_gb: Option<f64>,
+    #[serde(default)]
+    pub recommendations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HistorySeriesMap {
+    #[serde(default)]
+    pub gpu_util: Vec<Option<f32>>,
+    #[serde(default)]
+    pub vram_pct: Vec<Option<f32>>,
+    #[serde(default)]
+    pub shared_gpu_mb: Vec<Option<f32>>,
+    #[serde(default)]
+    pub cpu_util: Vec<Option<f32>>,
+    #[serde(default)]
+    pub ram_pct: Vec<Option<f32>>,
+    #[serde(default)]
+    pub gpu_temp: Vec<Option<f32>>,
+    #[serde(default)]
+    pub cpu_temp: Vec<Option<f32>>,
+    #[serde(default)]
+    pub gpu_power: Vec<Option<f32>>,
+    #[serde(default)]
+    pub disk_read_mbps: Vec<Option<f32>>,
+    #[serde(default)]
+    pub disk_write_mbps: Vec<Option<f32>>,
+    #[serde(default)]
+    pub net_down_mbps: Vec<Option<f32>>,
+    #[serde(default)]
+    pub net_up_mbps: Vec<Option<f32>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HistoryWindow {
+    #[serde(default)]
+    pub range: String,
+    #[serde(default)]
+    pub point_count: usize,
+    #[serde(default)]
+    pub series: HistorySeriesMap,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SessionStatistics {
+    #[serde(default)]
+    pub session_uptime_sec: f64,
+    #[serde(default)]
+    pub sample_count: usize,
+    #[serde(default)]
+    pub avg_gpu_util_pct: Option<f64>,
+    #[serde(default)]
+    pub peak_gpu_util_pct: Option<f64>,
+    #[serde(default)]
+    pub avg_vram_pct: Option<f64>,
+    #[serde(default)]
+    pub peak_vram_pct: Option<f64>,
+    #[serde(default)]
+    pub avg_cpu_util_pct: Option<f64>,
+    #[serde(default)]
+    pub peak_cpu_util_pct: Option<f64>,
+    #[serde(default)]
+    pub peak_ram_pct: Option<f64>,
+    #[serde(default)]
+    pub max_gpu_temp_c: Option<f64>,
+    #[serde(default)]
+    pub max_cpu_temp_c: Option<f64>,
+    #[serde(default)]
+    pub avg_generation_sec: Option<f64>,
+    #[serde(default)]
+    pub total_generation_time_sec: f64,
+    #[serde(default)]
+    pub total_idle_time_sec: f64,
+    #[serde(default)]
+    pub thermal_throttle_events: usize,
+    #[serde(default)]
+    pub oom_events: usize,
+    #[serde(default)]
+    pub backend_disconnects: usize,
+    #[serde(default)]
+    pub failed_generations: usize,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SystemEventEntry {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub timestamp: f64,
+    #[serde(default)]
+    pub level: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DiagnosticCheckItem {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DiagnosticReport {
+    #[serde(default)]
+    pub timestamp: f64,
+    #[serde(default)]
+    pub checks: Vec<DiagnosticCheckItem>,
+    #[serde(default)]
+    pub passed: usize,
+    #[serde(default)]
+    pub warnings: usize,
+    #[serde(default)]
+    pub failed: usize,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct TelemetryStatusInfo {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub stale: bool,
+    #[serde(default)]
+    pub sample_age_sec: Option<f64>,
+    #[serde(default)]
+    pub refresh_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HardwareProfileMeta {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MemoryFreeResult {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub before_vram_mb: Option<f64>,
+    #[serde(default)]
+    pub after_vram_mb: Option<f64>,
+    #[serde(default)]
+    pub freed_vram_mb: Option<f64>,
+    #[serde(default)]
+    pub timestamp: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MemoryMgmtStatus {
+    #[serde(default)]
+    pub free_count: usize,
+    #[serde(default)]
+    pub last_free: Option<MemoryFreeResult>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct QuickBenchmarkRun {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub timestamp: f64,
+    #[serde(default)]
+    pub score: u32,
+    #[serde(default)]
+    pub rating: String,
+    #[serde(default)]
+    pub gpu_name: String,
+    #[serde(default)]
+    pub vram_gb: Option<f64>,
+    #[serde(default)]
+    pub cpu_hash_mbps: f64,
+    #[serde(default)]
+    pub ram_bandwidth_gbps: f64,
+    #[serde(default)]
+    pub storage_write_mbps: f64,
+    #[serde(default)]
+    pub storage_read_mbps: f64,
+    #[serde(default)]
+    pub encode_fps: f64,
+    #[serde(default)]
+    pub encode_codec: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct JobBenchmarkEntry {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub model_id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub duration_sec: f64,
+    #[serde(default)]
+    pub vram_used_mb: Option<f64>,
+    #[serde(default)]
+    pub gpu_temp_c: Option<f64>,
+    #[serde(default)]
+    pub gpu_power_w: Option<f64>,
+    #[serde(default)]
+    pub timestamp: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct HardwareBenchmarks {
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub pct: f64,
+    #[serde(default)]
+    pub quick_runs: Vec<QuickBenchmarkRun>,
+    #[serde(default)]
+    pub job_runs: Vec<JobBenchmarkEntry>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ModelCompatItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(default)]
+    pub disk_gb: f64,
+    #[serde(default)]
+    pub est_vram_gb: f64,
+    #[serde(default)]
+    pub est_ram_gb: f64,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub warning: Option<String>,
+    #[serde(default)]
+    pub recommended_alt: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DownloadsSummary {
+    #[serde(default)]
+    pub active_count: usize,
+    #[serde(default)]
+    pub queued_count: usize,
+    #[serde(default)]
+    pub paused_count: usize,
+    #[serde(default)]
+    pub retrying_count: usize,
+    #[serde(default)]
+    pub completed_count: usize,
+    #[serde(default)]
+    pub failed_count: usize,
+    #[serde(default)]
+    pub canceled_count: usize,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub downloaded_bytes: u64,
+    #[serde(default)]
+    pub remaining_bytes: u64,
+    #[serde(default)]
+    pub pct: f64,
+    #[serde(default)]
+    pub speed_mbps: f64,
+    #[serde(default)]
+    pub eta_sec: Option<f64>,
+    #[serde(default)]
+    pub disk: DiskSpaceInfo,
+    #[serde(default)]
+    pub settings: DownloadSettingsInfo,
+    #[serde(default)]
+    pub shutdown: ShutdownStatusInfo,
+    #[serde(default)]
+    pub history: Vec<DownloadHistoryEntry>,
+    #[serde(default)]
+    pub items: Vec<DownloadCenterItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DiskSpaceInfo {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub free_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub required_bytes: u64,
+    #[serde(default)]
+    pub low_space: bool,
+    #[serde(default)]
+    pub insufficient_space: bool,
+    #[serde(default)]
+    pub warning_message: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DownloadSettingsInfo {
+    #[serde(default)]
+    pub speed_limit_mbps: f64,
+    #[serde(default = "default_max_concurrent")]
+    pub max_concurrent: usize,
+    #[serde(default)]
+    pub custom_destination: String,
+    #[serde(default = "default_true")]
+    pub auto_install_dependencies: bool,
+    #[serde(default = "default_true")]
+    pub desktop_notifications: bool,
+    #[serde(default = "default_true")]
+    pub auto_retry_on_disconnect: bool,
+    #[serde(default = "default_true")]
+    pub auto_resume_on_startup: bool,
+    #[serde(default = "default_true")]
+    pub verify_integrity: bool,
+    #[serde(default = "default_disk_warn")]
+    pub disk_warning_gb: f64,
+}
+
+fn default_max_concurrent() -> usize { 2 }
+fn default_disk_warn() -> f64 { 5.0 }
+
+impl Default for DownloadSettingsInfo {
+    fn default() -> Self {
+        Self {
+            speed_limit_mbps: 0.0,
+            max_concurrent: 2,
+            custom_destination: String::new(),
+            auto_install_dependencies: true,
+            desktop_notifications: true,
+            auto_retry_on_disconnect: true,
+            auto_resume_on_startup: true,
+            verify_integrity: true,
+            disk_warning_gb: 5.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ShutdownStatusInfo {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub countdown_active: bool,
+    #[serde(default)]
+    pub countdown_sec: Option<f64>,
+    #[serde(default)]
+    pub triggered: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DownloadHistoryEntry {
+    #[serde(default)]
+    pub entry_id: String,
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub duration_sec: f64,
+    #[serde(default)]
+    pub avg_speed_mbps: f64,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub checksum_algo: String,
+    #[serde(default)]
+    pub destination_dir: String,
+    #[serde(default)]
+    pub dest_paths: Vec<String>,
+    #[serde(default)]
+    pub completed_at: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DownloadLogEntry {
+    #[serde(default)]
+    pub ts: f64,
+    #[serde(default)]
+    pub level: String,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DownloadCenterItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub priority: i64,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub stage_pct: f64,
+    #[serde(default)]
+    pub stage_detail: String,
+    #[serde(default)]
+    pub downloaded_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub remaining_bytes: u64,
+    #[serde(default)]
+    pub pct: f64,
+    #[serde(default)]
+    pub speed_mbps: f64,
+    #[serde(default)]
+    pub eta_sec: Option<f64>,
+    #[serde(default)]
+    pub file_index: usize,
+    #[serde(default)]
+    pub total_files: usize,
+    #[serde(default)]
+    pub current_file: String,
+    #[serde(default)]
+    pub destination_dir: String,
+    #[serde(default)]
+    pub dest_paths: Vec<String>,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub checksum_algo: String,
+    #[serde(default)]
+    pub checksum_value: Option<String>,
+    #[serde(default)]
+    pub retry_count: usize,
+    #[serde(default)]
+    pub max_retries: usize,
+    #[serde(default)]
+    pub next_retry_in_sec: Option<f64>,
+    #[serde(default)]
+    pub dependency_for: Option<String>,
+    #[serde(default)]
+    pub can_pause: bool,
+    #[serde(default)]
+    pub can_resume: bool,
+    #[serde(default)]
+    pub can_cancel: bool,
+    #[serde(default)]
+    pub can_retry: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub logs: Vec<DownloadLogEntry>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

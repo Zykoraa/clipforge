@@ -1006,7 +1006,10 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
                 "repo_id": "Kim2091/UltraSharp",
                 "remote_path": "4x-UltraSharp.pth",
                 "local_rel": "models/upscale_models/4x-UltraSharp.pth",
-                "alt_local_rels": ["models/upscale_models/RealESRGAN_x4plus.pth"],
+                "alt_local_rels": [
+                    "models/upscale_models/4x-UltraSharp.safetensors",
+                    "models/upscale_models/RealESRGAN_x4plus.pth",
+                ],
                 "size_gb": 0.06,
             },
         ],
@@ -1323,10 +1326,13 @@ def resolve_auto_model(
     return priority[0]
 
 
-def get_starter_packs(comfy_dir: Path = COMFYUI_DIR) -> list[dict[str, Any]]:
+def get_starter_packs(
+    comfy_dir: Path = COMFYUI_DIR,
+    avail: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Return 1-click GPU-matched Starter Packs with deduplicated download sizes and readiness."""
     vram_mb = int(detect_gpu_info().get("vram_mb") or 0)
-    avail = get_model_availability(comfy_dir)
+    avail = avail if avail is not None else get_model_availability(comfy_dir)
 
     pack_defs = [
         {
@@ -1490,6 +1496,16 @@ def _classify_checkpoint_family(filename: str, folder: str) -> tuple[str, list[s
     return "z_image", ["z_image_turbo", "krea2_turbo", "chroma_hd"]
 
 
+def _get_custom_models_root() -> Path | None:
+    """Return optional user-customized download destination root without disturbing COMFYUI_DIR."""
+    try:
+        from .download_center import download_center
+
+        return download_center.get_custom_destination()
+    except Exception:
+        return None
+
+
 def list_custom_checkpoints(comfy_dir: Path = COMFYUI_DIR) -> list[dict[str, Any]]:
     """Auto-discover community CivitAI checkpoints and diffusion models across checkpoints/ & diffusion_models/."""
     builtin_names: set[str] = set()
@@ -1499,33 +1515,45 @@ def list_custom_checkpoints(comfy_dir: Path = COMFYUI_DIR) -> list[dict[str, Any
             for alt in f.get("alt_local_rels", ()):
                 builtin_names.add(Path(alt).name.lower())
 
+    roots = [comfy_dir]
+    if comfy_dir == COMFYUI_DIR:
+        custom = _get_custom_models_root()
+        if custom is not None and custom != comfy_dir:
+            roots.append(custom)
+
     out: list[dict[str, Any]] = []
-    for folder in ("checkpoints", "diffusion_models"):
-        root = comfy_dir / "models" / folder
-        if not root.exists():
-            continue
-        for p in sorted(root.rglob("*")):
-            if not p.is_file() or p.suffix.lower() not in (".safetensors", ".gguf", ".ckpt"):
+    seen_keys: set[tuple[str, str]] = set()
+    for base_dir in roots:
+        for folder in ("checkpoints", "diffusion_models"):
+            root = base_dir / "models" / folder
+            if not root.exists():
                 continue
-            try:
-                sz = p.stat().st_size
-            except OSError:
-                continue
-            if sz < 50 * 1024 * 1024:
-                continue
-            rel_name = p.relative_to(root).as_posix()
-            family, compat = _classify_checkpoint_family(rel_name, folder)
-            out.append(
-                {
-                    "name": rel_name,
-                    "filename": p.name,
-                    "folder": folder,
-                    "family": family,
-                    "compatible_models": compat,
-                    "size_gb": round(sz / (1024**3), 2),
-                    "is_builtin": p.name.lower() in builtin_names,
-                }
-            )
+            for p in sorted(root.rglob("*")):
+                if not p.is_file() or p.suffix.lower() not in (".safetensors", ".gguf", ".ckpt"):
+                    continue
+                try:
+                    sz = p.stat().st_size
+                except OSError:
+                    continue
+                if sz < 50 * 1024 * 1024:
+                    continue
+                rel_name = p.relative_to(root).as_posix()
+                dedup_key = (folder, rel_name.lower())
+                if dedup_key in seen_keys:
+                    continue
+                seen_keys.add(dedup_key)
+                family, compat = _classify_checkpoint_family(rel_name, folder)
+                out.append(
+                    {
+                        "name": rel_name,
+                        "filename": p.name,
+                        "folder": folder,
+                        "family": family,
+                        "compatible_models": compat,
+                        "size_gb": round(sz / (1024**3), 2),
+                        "is_builtin": p.name.lower() in builtin_names,
+                    }
+                )
     # Community/custom checkpoints first so CivitAI installs stand out cleanly
     out.sort(key=lambda x: (x["is_builtin"], x["name"].lower()))
     return out
@@ -1558,29 +1586,40 @@ def list_available_loras(
     triggers_file: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Auto-discover user and built-in LoRA files in ComfyUI/models/loras/ with family tags & trigger words."""
-    loras_root = comfy_dir / "models" / "loras"
-    if not loras_root.exists():
-        return []
+    roots = [comfy_dir]
+    if comfy_dir == COMFYUI_DIR:
+        custom = _get_custom_models_root()
+        if custom is not None and custom != comfy_dir:
+            roots.append(custom)
+
     triggers = _load_lora_triggers(triggers_file)
     out: list[dict[str, Any]] = []
-    for p in sorted(loras_root.rglob("*")):
-        if not p.is_file() or p.suffix.lower() not in (".safetensors", ".pt", ".ckpt"):
+    seen_names: set[str] = set()
+    for base_dir in roots:
+        loras_root = base_dir / "models" / "loras"
+        if not loras_root.exists():
             continue
-        if p.stat().st_size < 1024:
-            continue
-        rel_name = p.relative_to(loras_root).as_posix()
-        base_low = p.name.lower()
-        is_builtin = any(base_low.startswith(pref) for pref in _BUILTIN_LORA_PREFIXES)
-        out.append(
-            {
-                "name": rel_name,
-                "filename": p.name,
-                "family": _classify_lora_family(rel_name),
-                "size_mb": round(p.stat().st_size / (1024 * 1024), 1),
-                "is_builtin": is_builtin,
-                "trigger": triggers.get(rel_name, ""),
-            }
-        )
+        for p in sorted(loras_root.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in (".safetensors", ".pt", ".ckpt"):
+                continue
+            if p.stat().st_size < 1024:
+                continue
+            rel_name = p.relative_to(loras_root).as_posix()
+            if rel_name.lower() in seen_names:
+                continue
+            seen_names.add(rel_name.lower())
+            base_low = p.name.lower()
+            is_builtin = any(base_low.startswith(pref) for pref in _BUILTIN_LORA_PREFIXES)
+            out.append(
+                {
+                    "name": rel_name,
+                    "filename": p.name,
+                    "family": _classify_lora_family(rel_name),
+                    "size_mb": round(p.stat().st_size / (1024 * 1024), 1),
+                    "is_builtin": is_builtin,
+                    "trigger": triggers.get(rel_name, ""),
+                }
+            )
     # User LoRAs first, then builtin speed LoRAs
     out.sort(key=lambda x: (x["is_builtin"], x["name"].lower()))
     return out
@@ -1784,26 +1823,32 @@ def apply_prompt_preset(
 
 def _resolve_existing_slot_file(file_spec: dict[str, Any], comfy_dir: Path) -> Path | None:
     """Return an existing file on disk satisfying a MODEL_SPECS file slot (primary, alt, or scan_dir checkpoint)."""
-    primary = comfy_dir / file_spec["local_rel"]
-    alts = [comfy_dir / rel for rel in file_spec.get("alt_local_rels", ())]
+    roots = [comfy_dir]
+    if comfy_dir == COMFYUI_DIR:
+        custom = _get_custom_models_root()
+        if custom is not None and custom != comfy_dir:
+            roots.append(custom)
 
     # On 14GB+ GPUs, prefer full/FP8 safetensors when both variants exist on disk
     prefer_alt = int(detect_gpu_info().get("vram_mb") or 0) >= 14000
-    ordered = [*alts, primary] if prefer_alt else [primary, *alts]
-    for cand in ordered:
-        if cand.exists() and cand.stat().st_size > 1024 * 1024:
-            return cand
-    scan_dir = file_spec.get("scan_dir")
-    if scan_dir:
-        sroot = comfy_dir / scan_dir
-        if sroot.exists():
-            cands = [
-                p
-                for p in sorted(sroot.rglob("*"))
-                if p.is_file() and p.suffix.lower() in (".safetensors", ".ckpt") and p.stat().st_size > 100 * 1024 * 1024
-            ]
-            if cands:
-                return cands[0]
+    for base_dir in roots:
+        primary = base_dir / file_spec["local_rel"]
+        alts = [base_dir / rel for rel in file_spec.get("alt_local_rels", ())]
+        ordered = [*alts, primary] if prefer_alt else [primary, *alts]
+        for cand in ordered:
+            if cand.exists() and cand.stat().st_size > 1024 * 1024:
+                return cand
+        scan_dir = file_spec.get("scan_dir")
+        if scan_dir:
+            sroot = base_dir / scan_dir
+            if sroot.exists():
+                cands = [
+                    p
+                    for p in sorted(sroot.rglob("*"))
+                    if p.is_file() and p.suffix.lower() in (".safetensors", ".ckpt") and p.stat().st_size > 100 * 1024 * 1024
+                ]
+                if cands:
+                    return cands[0]
     return None
 
 
@@ -1848,6 +1893,8 @@ class DownloadState:
     total_bytes: int = 0
     speed_mbps: float = 0.0
     error: str | None = None
+    started_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
     cancel_event: threading.Event = field(default_factory=threading.Event)
 
 
@@ -1866,23 +1913,57 @@ class ModelDownloadManager:
                 self._file_locks[local_rel] = threading.Lock()
             return self._file_locks[local_rel]
 
+    @staticmethod
+    def _serialize_state(st: DownloadState) -> dict[str, Any]:
+        total = max(0, int(st.total_bytes))
+        done = max(0, int(st.downloaded_bytes))
+        if total > 0:
+            done = min(done, total)
+        remaining = max(0, total - done)
+        pct = round((done / total) * 100.0, 1) if total > 0 else (100.0 if st.status == "completed" else 0.0)
+        spd = max(0.0, float(st.speed_mbps)) if st.status == "downloading" else 0.0
+        eta_sec: float | None = None
+        if st.status == "completed":
+            eta_sec = 0.0
+        elif st.status == "downloading" and spd > 0.01 and remaining > 0:
+            eta_sec = round(remaining / (spd * 1024.0 * 1024.0), 1)
+        return {
+            "model_id": st.model_id,
+            "display_name": str(MODEL_SPECS.get(st.model_id, {}).get("display_name") or st.model_id),
+            "status": st.status,
+            "current_file": st.current_file,
+            "file_index": st.file_index,
+            "total_files": st.total_files,
+            "downloaded_bytes": done,
+            "total_bytes": total,
+            "remaining_bytes": remaining,
+            "downloaded_gb": round(done / (1024**3), 2),
+            "total_gb": round(total / (1024**3), 2),
+            "pct": min(100.0, pct),
+            "speed_mbps": round(spd, 2),
+            "eta_sec": eta_sec,
+            "started_at": st.started_at,
+            "updated_at": st.updated_at,
+            "error": st.error,
+        }
+
     def get_state_dict(self, model_id: str) -> dict[str, Any] | None:
         with self._lock:
             st = self._states.get(model_id)
             if not st:
                 return None
-            pct = round((st.downloaded_bytes / st.total_bytes) * 100, 1) if st.total_bytes > 0 else 0.0
-            return {
-                "status": st.status,
-                "current_file": st.current_file,
-                "file_index": st.file_index,
-                "total_files": st.total_files,
-                "downloaded_gb": round(st.downloaded_bytes / (1024**3), 2),
-                "total_gb": round(st.total_bytes / (1024**3), 2),
-                "pct": min(100.0, pct),
-                "speed_mbps": round(st.speed_mbps, 1),
-                "error": st.error,
-            }
+            return self._serialize_state(st)
+
+    def list_downloads(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [self._serialize_state(st) for st in self._states.values() if st.status != "idle"]
+
+    def clear_finished(self) -> int:
+        with self._lock:
+            remove_ids = [mid for mid, st in self._states.items() if st.status in ("completed", "failed", "canceled")]
+            for mid in remove_ids:
+                del self._states[mid]
+            return len(remove_ids)
 
     def cancel_download(self, model_id: str) -> bool:
         with self._lock:
@@ -1890,6 +1971,8 @@ class ModelDownloadManager:
             if st and st.status == "downloading":
                 st.cancel_event.set()
                 st.status = "canceled"
+                st.speed_mbps = 0.0
+                st.updated_at = time.time()
                 return True
             return False
 
@@ -1903,11 +1986,14 @@ class ModelDownloadManager:
                 return self.get_state_dict(model_id) or {}
             spec = MODEL_SPECS[model_id]
             est_total = int(sum(f["size_gb"] for f in spec["files"]) * (1024**3))
+            now_ts = time.time()
             st = DownloadState(
                 model_id=model_id,
                 status="downloading",
                 total_files=len(spec["files"]),
                 total_bytes=est_total,
+                started_at=now_ts,
+                updated_at=now_ts,
             )
             self._states[model_id] = st
 
@@ -2007,7 +2093,8 @@ class ModelDownloadManager:
                                         spd = (bytes_since / (1024 * 1024)) / dt
                                         with self._lock:
                                             st.downloaded_bytes = completed_bytes + written_file
-                                            st.speed_mbps = spd
+                                            st.speed_mbps = spd if st.speed_mbps <= 0.01 else (0.35 * spd + 0.65 * st.speed_mbps)
+                                            st.updated_at = time.time()
                                         t_last = now
                                         bytes_since = 0
 
@@ -2015,17 +2102,21 @@ class ModelDownloadManager:
                     completed_bytes += dest.stat().st_size
                     with self._lock:
                         st.downloaded_bytes = completed_bytes
+                        st.updated_at = time.time()
 
             with self._lock:
                 st.status = "completed"
                 st.downloaded_bytes = st.total_bytes
                 st.speed_mbps = 0.0
                 st.current_file = ""
+                st.updated_at = time.time()
         except Exception as exc:
             with self._lock:
                 if not st.cancel_event.is_set():
                     st.status = "failed"
+                    st.speed_mbps = 0.0
                     st.error = str(exc)
+                    st.updated_at = time.time()
 
 
 download_manager = ModelDownloadManager()
@@ -2075,7 +2166,15 @@ def get_model_availability(comfy_dir: Path = COMFYUI_DIR) -> dict[str, dict[str,
             def_steps = 20
             def_cfg = 2.5
 
-        dl_state = download_manager.get_state_dict(model_id)
+        dl_state = None
+        try:
+            from .download_center import download_center
+
+            dl_state = download_center.get_model_download_dict(model_id)
+        except Exception:
+            dl_state = None
+        if dl_state is None:
+            dl_state = download_manager.get_state_dict(model_id)
         report[model_id] = {
             "id": model_id,
             "kind": spec["kind"],
@@ -2110,10 +2209,17 @@ def get_model_availability(comfy_dir: Path = COMFYUI_DIR) -> dict[str, dict[str,
 
 def is_comfyui_reachable(base_url: str = COMFYUI_URL) -> bool:
     try:
-        r = httpx.get(f"{base_url}/system_stats", timeout=1.5)
+        parsed = urlparse(base_url)
+        is_local = (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+        t_out = 0.35 if is_local else 1.5
+        r = httpx.get(f"{base_url}/system_stats", timeout=t_out)
         return r.status_code == 200
     except Exception:
         return False
+
+
+_COMFY_PROC: subprocess.Popen[Any] | None = None
+_COMFY_START_LOCK = threading.Lock()
 
 
 def ensure_comfyui_running(
@@ -2122,91 +2228,109 @@ def ensure_comfyui_running(
     wait_sec: float = 45.0,
 ) -> dict[str, Any]:
     """Start headless ComfyUI on the configured loopback URL if not already listening."""
+    global _COMFY_PROC
     if is_comfyui_reachable(base_url):
         return {"running": True, "url": base_url, "started_now": False}
 
-    py_exe = resolve_comfyui_python(comfy_dir)
-    main_py = comfy_dir / "main.py"
-    if py_exe is None or not main_py.exists():
-        raise RuntimeError(
-            f"ComfyUI installation not found at {comfy_dir}. "
-            "Set CLIPFORGE_COMFYUI_DIR to your ComfyUI folder (with .venv/ or venv/)."
-        )
-
-    parsed = urlparse(base_url)
-    listen_host = parsed.hostname or "127.0.0.1"
-    listen_port = str(parsed.port or 8188)
-
-    tmp_dir = comfy_dir / ".tmp"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    log_path = comfy_dir / "comfyui_server.log"
-
-    # Strip PyInstaller _MEIPASS paths from PATH / LD_LIBRARY_PATH so ComfyUI never loads bundled libs
-    clean_env = clean_pyinstaller_env()
-    env = {
-        **clean_env,
-        "HF_HOME": str(comfy_dir / ".hf-cache"),
-        "TMP": str(tmp_dir),
-        "TEMP": str(tmp_dir),
-        "TMPDIR": str(tmp_dir),
-        "PYTHONUTF8": "1",
-    }
-    extra_args_raw = os.environ.get("CLIPFORGE_COMFYUI_ARGS", "").strip()
-    if extra_args_raw:
-        extra_args = shlex.split(extra_args_raw)
-    else:
-        gpu = detect_gpu_info()
-        # Reserve explicit VRAM headroom for GGUF dequantization buffers + desktop compositor:
-        # ComfyUI's default Linux reserve (400MB) causes 12-14GB GGUFs (LTX-2.3 22B, Qwen-Edit) to OOM on 16GB cards.
-        vram_mb = int(gpu.get("vram_mb") or 0)
-        if vram_mb == 0 or vram_mb <= 10240:
-            extra_args = ["--lowvram", "--reserve-vram", "1.5"]
-        elif vram_mb < 22000:
-            extra_args = ["--reserve-vram", "3.0"]
-        else:
-            extra_args = ["--reserve-vram", "2.0"]
-
-    if "--preview-method" not in extra_args:
-        extra_args.extend(["--preview-method", "latent2rgb"])
-
-    # Auto-enable SageAttention if installed in ComfyUI's venv (major RTX 40-series Ada speedup)
-    if "--use-sage-attention" not in extra_args:
-        venv_root = py_exe.parent.parent
-        has_sage = (venv_root / "Lib" / "site-packages" / "sageattention").exists() or any(
-            (venv_root / "lib").glob("python*/site-packages/sageattention")
-        )
-        if has_sage:
-            extra_args.append("--use-sage-attention")
-
-    cmd = [
-        str(py_exe),
-        str(main_py),
-        "--listen",
-        listen_host,
-        "--port",
-        listen_port,
-        *extra_args,
-        "--disable-auto-launch",
-    ]
-    with open(log_path, "ab") as log_fh:
-        subprocess.Popen(
-            cmd,
-            cwd=str(comfy_dir),
-            stdout=log_fh,
-            stderr=log_fh,
-            env=env,
-            **detached_popen_kwargs(),
-        )
-
-    deadline = time.monotonic() + wait_sec
-    while time.monotonic() < deadline:
+    with _COMFY_START_LOCK:
         if is_comfyui_reachable(base_url):
-            return {"running": True, "url": base_url, "started_now": True}
-        time.sleep(1.0)
+            return {"running": True, "url": base_url, "started_now": False}
 
-    raise RuntimeError(
-        f"ComfyUI failed to become reachable at {base_url} within {wait_sec}s. Check {log_path}"
-    )
+        py_exe = resolve_comfyui_python(comfy_dir)
+        main_py = comfy_dir / "main.py"
+        if py_exe is None or not main_py.exists():
+            raise RuntimeError(
+                f"ComfyUI installation not found at {comfy_dir}. "
+                "Set CLIPFORGE_COMFYUI_DIR to your ComfyUI folder (with .venv/ or venv/)."
+            )
+
+        parsed = urlparse(base_url)
+        listen_host = parsed.hostname or "127.0.0.1"
+        listen_port = str(parsed.port or 8188)
+
+        tmp_dir = comfy_dir / ".tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        log_path = comfy_dir / "comfyui_server.log"
+
+        # Strip PyInstaller _MEIPASS paths from PATH / LD_LIBRARY_PATH so ComfyUI never loads bundled libs
+        clean_env = clean_pyinstaller_env()
+        env = {
+            **clean_env,
+            "HF_HOME": str(comfy_dir / ".hf-cache"),
+            "TMP": str(tmp_dir),
+            "TEMP": str(tmp_dir),
+            "TMPDIR": str(tmp_dir),
+            "PYTHONUTF8": "1",
+        }
+        extra_args_raw = os.environ.get("CLIPFORGE_COMFYUI_ARGS", "").strip()
+        if extra_args_raw:
+            extra_args = shlex.split(extra_args_raw)
+        else:
+            gpu = detect_gpu_info()
+            vram_mb = int(gpu.get("vram_mb") or 0)
+            try:
+                from .hardware_monitor import hardware_monitor
+
+                extra_args = hardware_monitor.get_comfyui_launch_args(vram_mb)
+            except Exception:
+                if vram_mb == 0 or vram_mb <= 10240:
+                    extra_args = ["--lowvram", "--reserve-vram", "1.5"]
+                elif vram_mb < 22000:
+                    extra_args = ["--reserve-vram", "3.0"]
+                else:
+                    extra_args = ["--reserve-vram", "2.0"]
+
+        if "--preview-method" not in extra_args:
+            extra_args.extend(["--preview-method", "latent2rgb"])
+
+        if "--extra-model-paths-config" not in extra_args:
+            try:
+                from .download_center import download_center
+
+                extra_yaml = download_center.extra_model_paths_file
+                if download_center.get_custom_destination() is not None and extra_yaml.exists():
+                    extra_args.extend(["--extra-model-paths-config", str(extra_yaml)])
+            except Exception:
+                pass
+
+        # Auto-enable SageAttention if installed in ComfyUI's venv (major RTX 40-series Ada speedup)
+        if "--use-sage-attention" not in extra_args:
+            venv_root = py_exe.parent.parent
+            has_sage = (venv_root / "Lib" / "site-packages" / "sageattention").exists() or any(
+                (venv_root / "lib").glob("python*/site-packages/sageattention")
+            )
+            if has_sage:
+                extra_args.append("--use-sage-attention")
+
+        cmd = [
+            str(py_exe),
+            str(main_py),
+            "--listen",
+            listen_host,
+            "--port",
+            listen_port,
+            *extra_args,
+            "--disable-auto-launch",
+        ]
+        with open(log_path, "ab") as log_fh:
+            _COMFY_PROC = subprocess.Popen(
+                cmd,
+                cwd=str(comfy_dir),
+                stdout=log_fh,
+                stderr=log_fh,
+                env=env,
+                **detached_popen_kwargs(),
+            )
+
+        deadline = time.monotonic() + wait_sec
+        while time.monotonic() < deadline:
+            if is_comfyui_reachable(base_url):
+                return {"running": True, "url": base_url, "started_now": True}
+            time.sleep(1.0)
+
+        raise RuntimeError(
+            f"ComfyUI failed to become reachable at {base_url} within {wait_sec}s. Check {log_path}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -4849,8 +4973,9 @@ class GenerationJobManager:
         with self._lock:
             self._jobs[job.id] = job
             if len(self._jobs) > 30:
-                oldest = next(iter(self._jobs))
-                del self._jobs[oldest]
+                evict_id = next((k for k, v in self._jobs.items() if v.status not in ("running", "queued")), None)
+                if evict_id is not None:
+                    del self._jobs[evict_id]
         return job
 
     def get(self, job_id: str) -> GenerationJob | None:
@@ -4858,23 +4983,52 @@ class GenerationJobManager:
             return self._jobs.get(job_id)
 
     def update(self, job_id: str, **kwargs: Any) -> None:
+        completed_info: tuple[str, str, float] | None = None
+        failed_err: str | None = None
         with self._lock:
             job = self._jobs.get(job_id)
             if job:
+                prev_status = job.status
                 for k, v in kwargs.items():
                     setattr(job, k, v)
+                if prev_status != "completed" and job.status == "completed":
+                    dur = max(0.05, time.time() - float(getattr(job, "created_at", time.time())))
+                    completed_info = (job.model, job.kind, dur)
+                elif prev_status != "failed" and job.status == "failed":
+                    failed_err = str(job.error or "")
+        if completed_info is not None:
+            try:
+                from .hardware_monitor import hardware_monitor
+
+                hardware_monitor.record_job_benchmark(
+                    model_id=completed_info[0],
+                    kind=completed_info[1],
+                    duration_sec=completed_info[2],
+                )
+            except Exception:
+                pass
+        if failed_err is not None:
+            try:
+                from .hardware_monitor import hardware_monitor
+
+                hardware_monitor.record_stat_event("failed_gen")
+                if "out of memory" in failed_err.lower() or "oom" in failed_err.lower():
+                    hardware_monitor.record_stat_event("oom")
+            except Exception:
+                pass
 
     def cancel(self, job_id: str, base_url: str = COMFYUI_URL) -> bool:
         with self._lock:
             job = self._jobs.get(job_id)
             if not job or job.status not in ("queued", "running"):
                 return False
+            was_running = job.status == "running"
             job.cancel_event.set()
             job.status = "canceled"
             job.message = "Canceled by user"
             pid = job.prompt_id
 
-        # Remove from ComfyUI pending queue AND interrupt active GPU execution if running
+        # Remove from ComfyUI pending queue AND interrupt active GPU execution only if this job was running
         try:
             if pid:
                 q = httpx.get(f"{base_url}/queue", timeout=3.0).json()
@@ -4884,7 +5038,7 @@ class GenerationJobManager:
                     httpx.post(f"{base_url}/queue", json={"delete": [pid]}, timeout=3.0)
                 if pid in running_ids:
                     httpx.post(f"{base_url}/interrupt", timeout=3.0)
-            else:
+            elif was_running:
                 httpx.post(f"{base_url}/interrupt", timeout=3.0)
         except Exception:
             pass
@@ -4901,6 +5055,7 @@ class GenerationJobManager:
                     "status": j.status,
                     "message": j.message,
                     "progress_pct": j.progress_pct,
+                    "created_at": j.created_at,
                     "preview_data_url": j.preview_data_url if j.status == "running" else None,
                     "result": j.result,
                     "error": j.error,

@@ -45,6 +45,76 @@ const el = {
   btnClearTimeline: document.getElementById("btnClearTimeline"),
   btnDownloadRender: document.getElementById("btnDownloadRender"),
   btnRender: document.getElementById("btnRender"),
+  downloadsAnchor: document.getElementById("downloadsAnchor"),
+  btnDownloadsCircle: document.getElementById("btnDownloadsCircle"),
+  downloadsRingArc: document.getElementById("downloadsRingArc"),
+  downloadsCircleCenter: document.getElementById("downloadsCircleCenter"),
+  downloadsCircleBadge: document.getElementById("downloadsCircleBadge"),
+  downloadsHoverCard: document.getElementById("downloadsHoverCard"),
+  downloadsHoverBody: document.getElementById("downloadsHoverBody"),
+  downloadsDetailPanel: document.getElementById("downloadsDetailPanel"),
+  downloadsDetailStatusPill: document.getElementById("downloadsDetailStatusPill"),
+  btnClearFinishedDownloads: document.getElementById("btnClearFinishedDownloads"),
+  btnCloseDownloadsDetail: document.getElementById("btnCloseDownloadsDetail"),
+  downloadsOverallCard: document.getElementById("downloadsOverallCard"),
+  downloadsOverallPct: document.getElementById("downloadsOverallPct"),
+  downloadsOverallBar: document.getElementById("downloadsOverallBar"),
+  downloadsMetricSpeed: document.getElementById("downloadsMetricSpeed"),
+  downloadsMetricEta: document.getElementById("downloadsMetricEta"),
+  downloadsMetricDone: document.getElementById("downloadsMetricDone"),
+  downloadsMetricLeft: document.getElementById("downloadsMetricLeft"),
+  downloadsItemsList: document.getElementById("downloadsItemsList"),
+  btnDownloadsOpenModels: document.getElementById("btnDownloadsOpenModels"),
+  downloadsFooterReadyText: document.getElementById("downloadsFooterReadyText"),
+  downloadsShutdownBanner: document.getElementById("downloadsShutdownBanner"),
+  downloadsShutdownText: document.getElementById("downloadsShutdownText"),
+  btnCancelShutdown: document.getElementById("btnCancelShutdown"),
+  downloadsDiskBanner: document.getElementById("downloadsDiskBanner"),
+  dlTabQueue: document.getElementById("dlTabQueue"),
+  dlTabHistory: document.getElementById("dlTabHistory"),
+  dlTabSettings: document.getElementById("dlTabSettings"),
+  downloadsPaneQueue: document.getElementById("downloadsPaneQueue"),
+  downloadsPaneHistory: document.getElementById("downloadsPaneHistory"),
+  downloadsPaneSettings: document.getElementById("downloadsPaneSettings"),
+  downloadsCapBadge: document.getElementById("downloadsCapBadge"),
+  btnPauseAllDownloads: document.getElementById("btnPauseAllDownloads"),
+  btnResumeAllDownloads: document.getElementById("btnResumeAllDownloads"),
+  chkQueueShutdown: document.getElementById("chkQueueShutdown"),
+  downloadsHistoryCount: document.getElementById("downloadsHistoryCount"),
+  btnClearDownloadHistory: document.getElementById("btnClearDownloadHistory"),
+  downloadsHistoryList: document.getElementById("downloadsHistoryList"),
+  dlSpeedPresetRow: document.getElementById("dlSpeedPresetRow"),
+  inputDlSpeedLimit: document.getElementById("inputDlSpeedLimit"),
+  btnSaveDlSpeedLimit: document.getElementById("btnSaveDlSpeedLimit"),
+  dlConcurrentRow: document.getElementById("dlConcurrentRow"),
+  dlSettingsFreeText: document.getElementById("dlSettingsFreeText"),
+  inputDlDestDir: document.getElementById("inputDlDestDir"),
+  btnSaveDlDestDir: document.getElementById("btnSaveDlDestDir"),
+  btnResetDlDestDir: document.getElementById("btnResetDlDestDir"),
+  chkDlVerify: document.getElementById("chkDlVerify"),
+  chkDlAutoDeps: document.getElementById("chkDlAutoDeps"),
+  chkDlAutoRetry: document.getElementById("chkDlAutoRetry"),
+  chkDlAutoResume: document.getElementById("chkDlAutoResume"),
+  chkDlNotify: document.getElementById("chkDlNotify"),
+  chkSettingsShutdown: document.getElementById("chkSettingsShutdown"),
+  hardwareAnchor: document.getElementById("hardwareAnchor"),
+  btnHardwareCircle: document.getElementById("btnHardwareCircle"),
+  hardwareRingArc: document.getElementById("hardwareRingArc"),
+  hardwareCircleCenter: document.getElementById("hardwareCircleCenter"),
+  hardwareHoverCard: document.getElementById("hardwareHoverCard"),
+  hardwareHoverBody: document.getElementById("hardwareHoverBody"),
+  hardwareDetailPanel: document.getElementById("hardwareDetailPanel"),
+  hwTierBadge: document.getElementById("hwTierBadge"),
+  rmRefreshBadge: document.getElementById("rmRefreshBadge"),
+  rmModeRow: document.getElementById("rmModeRow"),
+  btnRmPause: document.getElementById("btnRmPause"),
+  btnRmSettings: document.getElementById("btnRmSettings"),
+  btnCloseHardwareDetail: document.getElementById("btnCloseHardwareDetail"),
+  rmSettingsDrawer: document.getElementById("rmSettingsDrawer"),
+  rmNavRail: document.getElementById("rmNavRail"),
+  rmTabContent: document.getElementById("rmTabContent"),
+  rmFooterLeft: document.getElementById("rmFooterLeft"),
+  rmFooterRight: document.getElementById("rmFooterRight"),
   importPathInput: document.getElementById("importPathInput"),
   btnImportPath: document.getElementById("btnImportPath"),
   fileUploadInput: document.getElementById("fileUploadInput"),
@@ -3512,13 +3582,19 @@ function buildModelManagerCard(m) {
       const useBtn = document.createElement("button");
       useBtn.type = "button";
       useBtn.className = "btn btn-secondary btn-sm";
-      useBtn.textContent = m.requires_audio ? "Talk-Sync" : "Use";
+      useBtn.textContent = m.requires_audio ? "Talk-Sync" : m.kind === "audio" ? "Music Studio" : "Use";
       useBtn.addEventListener("click", () => {
         if (m.requires_audio) {
           switchLeftTab("tab-subs");
           el.modelsModal.classList.add("hidden");
           el.voiceTextInput?.focus();
           showToast("Pick a saved friend + dialogue and click 🗣 Talk-Sync Video!", "info");
+          return;
+        }
+        if (m.kind === "audio") {
+          switchLeftTab("tab-subs");
+          el.modelsModal.classList.add("hidden");
+          showToast(`${m.display_name || m.id} is ready — generate songs in the Voice & Music tab!`, "info");
           return;
         }
         genState.userPickedModel = true;
@@ -3602,7 +3678,7 @@ function renderModelsModal() {
   for (const m of models) {
     const card = buildModelManagerCard(m);
     if (m.kind === "image") el.modelsImageList.appendChild(card);
-    else if (m.kind === "utility" && el.modelsUtilityList) el.modelsUtilityList.appendChild(card);
+    else if ((m.kind === "utility" || m.kind === "audio") && el.modelsUtilityList) el.modelsUtilityList.appendChild(card);
     else el.modelsVideoList.appendChild(card);
   }
 }
@@ -3700,6 +3776,8 @@ async function refreshGeneratorStatus() {
     renderLoraStacker(data.loras);
     renderJobs(data.jobs);
     renderGallery(data.gallery, data.videos);
+    renderDownloadsCenter(data);
+    if (data.hardware) renderHardwareMonitor(data.hardware, true);
 
     if (el.voiceStatusBadge && data.voice) {
       el.voiceStatusBadge.textContent = data.voice.ready ? "F5-TTS Ready" : "F5-TTS Offline";
@@ -3711,7 +3789,14 @@ async function refreshGeneratorStatus() {
     }
 
     // Adaptive polling: fast 1.2s during active downloads/renders, calm 3.5s when idle
-    const nextDelay = activeDls.length > 0 || activeJobs.length > 0 ? 1200 : 3500;
+    const hasUnifiedActiveDl = Boolean(
+      data.downloads &&
+        ((data.downloads.active_count || 0) > 0 ||
+          (data.downloads.queued_count || 0) > 0 ||
+          (data.downloads.retrying_count || 0) > 0 ||
+          data.downloads.shutdown?.countdown_active),
+    );
+    const nextDelay = activeDls.length > 0 || hasUnifiedActiveDl || activeJobs.length > 0 ? 1200 : 3500;
     clearTimeout(genState.pollTimer);
     genState.pollTimer = setTimeout(refreshGeneratorStatus, nextDelay);
   } catch (_) {
@@ -4715,6 +4800,1501 @@ async function loadSfxSoundboard() {
 }
 
 window.addEventListener("resize", renderMemeLayoutOverlay);
+
+// ---------------------------------------------------------------------------
+// Top-Right Downloads Progress Circle + Hover Quick-View + Full Download Manager
+// ---------------------------------------------------------------------------
+const downloadsUiState = {
+  detailOpen: false,
+  hovering: false,
+  activeTab: "queue", // "queue" | "history" | "settings"
+  expandedLogs: new Set(),
+  settingsHydrated: false,
+  lastData: null,
+};
+
+function formatDownloadBytes(bytes) {
+  const b = Math.max(0, Number(bytes) || 0);
+  const KB = 1024;
+  const MB = 1024 * 1024;
+  const GB = 1024 * 1024 * 1024;
+  if (b >= GB) return `${(b / GB).toFixed(2)} GB`;
+  if (b >= MB) return b >= 100 * MB ? `${(b / MB).toFixed(0)} MB` : `${(b / MB).toFixed(1)} MB`;
+  if (b >= KB) return `${(b / KB).toFixed(0)} KB`;
+  return `${Math.round(b)} B`;
+}
+
+function formatDownloadSpeed(mbps) {
+  const s = Number(mbps) || 0;
+  if (s <= 0.005) return "—";
+  if (s >= 100) return `${s.toFixed(0)} MB/s`;
+  if (s >= 1) return `${s.toFixed(1)} MB/s`;
+  return `${(s * 1024).toFixed(0)} KB/s`;
+}
+
+function formatDownloadEta(etaSec, status) {
+  if (status === "completed") return "Done";
+  if (status === "paused") return "Paused";
+  if (status === "canceled") return "Canceled";
+  if (status === "failed") return "Failed";
+  if (status === "queued") return "Queued";
+  if (status === "retrying") return "Reconnecting…";
+  if (status === "extracting") return "Extracting…";
+  if (status === "verifying") return "Verifying…";
+  if (status === "installing") return "Installing…";
+  if (etaSec === null || etaSec === undefined || !Number.isFinite(Number(etaSec)) || Number(etaSec) < 0) {
+    return "Estimating...";
+  }
+  const sec = Number(etaSec);
+  if (sec < 1) return "< 1s";
+  const total = Math.round(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, "0")}s`;
+  return `${s}s`;
+}
+
+function setDownloadsTab(tabName) {
+  downloadsUiState.activeTab = tabName;
+  const map = [
+    ["queue", el.dlTabQueue, el.downloadsPaneQueue],
+    ["history", el.dlTabHistory, el.downloadsPaneHistory],
+    ["settings", el.dlTabSettings, el.downloadsPaneSettings],
+  ];
+  for (const [k, btn, pane] of map) {
+    if (btn) btn.classList.toggle("active", k === tabName);
+    if (pane) pane.classList.toggle("hidden", k !== tabName);
+  }
+}
+
+function setDownloadsDetailOpen(open) {
+  downloadsUiState.detailOpen = Boolean(open);
+  if (el.downloadsDetailPanel) {
+    el.downloadsDetailPanel.classList.toggle("hidden", !downloadsUiState.detailOpen);
+  }
+  if (el.btnDownloadsCircle) {
+    el.btnDownloadsCircle.classList.toggle("open", downloadsUiState.detailOpen);
+    el.btnDownloadsCircle.setAttribute("aria-expanded", String(downloadsUiState.detailOpen));
+  }
+  if (el.downloadsHoverCard) {
+    el.downloadsHoverCard.classList.toggle("hidden", downloadsUiState.detailOpen || !downloadsUiState.hovering);
+  }
+  if (downloadsUiState.detailOpen) {
+    refreshGeneratorStatus();
+  }
+}
+
+async function postDownloadAction(path, body = {}) {
+  try {
+    await apiCall(path, "POST", body);
+    await refreshGeneratorStatus();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+function buildStageStepperEl(item) {
+  const wrap = document.createElement("div");
+  wrap.className = "downloads-stage-stepper";
+  const stages = [
+    ["downloading", "Download"],
+    ["extracting", "Extract"],
+    ["verifying", "Verify"],
+    ["installing", "Install"],
+  ];
+  const order = { queued: -1, downloading: 0, extracting: 1, verifying: 2, installing: 3, done: 4 };
+  const curIdx = order[item.stage] ?? -1;
+  stages.forEach(([key, label], idx) => {
+    const sp = document.createElement("span");
+    sp.className = "downloads-stage-step";
+    if (curIdx > idx) {
+      sp.classList.add("done");
+      sp.textContent = `✓ ${label}`;
+    } else if (curIdx === idx) {
+      sp.classList.add(key === "downloading" ? "active" : "post");
+      sp.textContent = `● ${label}`;
+    } else {
+      sp.textContent = `○ ${label}`;
+    }
+    wrap.appendChild(sp);
+    if (idx < stages.length - 1) {
+      const sep = document.createElement("span");
+      sep.textContent = "›";
+      wrap.appendChild(sep);
+    }
+  });
+  return wrap;
+}
+
+function renderDownloadsCenter(statusData) {
+  if (!el.btnDownloadsCircle || !statusData) return;
+  downloadsUiState.lastData = statusData;
+
+  const dl = statusData.downloads || {
+    active_count: 0,
+    queued_count: 0,
+    paused_count: 0,
+    retrying_count: 0,
+    completed_count: 0,
+    failed_count: 0,
+    canceled_count: 0,
+    total_bytes: 0,
+    downloaded_bytes: 0,
+    remaining_bytes: 0,
+    pct: 0,
+    speed_mbps: 0,
+    eta_sec: null,
+    disk: {},
+    settings: {},
+    shutdown: {},
+    history: [],
+    items: [],
+  };
+  const models = Object.values(statusData.models || {});
+  const readyCount = models.filter((m) => m.ready).length;
+  const totalModels = models.length;
+
+  const liveCount = (dl.active_count || 0) + (dl.queued_count || 0) + (dl.retrying_count || 0);
+  const isActive = liveCount > 0;
+  const hasFailed = (dl.failed_count || 0) > 0;
+  const hasPaused = (dl.paused_count || 0) > 0 || (dl.retrying_count || 0) > 0;
+  const shutdownCd = Boolean(dl.shutdown?.countdown_active);
+  const allDone = !isActive && (dl.completed_count || 0) > 0 && !hasFailed && !hasPaused;
+  const finishedCount = (dl.completed_count || 0) + (dl.failed_count || 0) + (dl.canceled_count || 0);
+
+  // 1. Update Top-Right Circle
+  el.btnDownloadsCircle.classList.toggle("active", isActive || shutdownCd);
+  el.btnDownloadsCircle.classList.toggle("done", allDone);
+  el.btnDownloadsCircle.classList.toggle("failed", (!isActive && hasFailed) || shutdownCd || Boolean(dl.disk?.insufficient_space));
+  el.btnDownloadsCircle.classList.toggle("paused", !isActive && !hasFailed && (hasPaused || Boolean(dl.disk?.low_space)));
+
+  const circumference = 2 * Math.PI * 15;
+  const frac = isActive ? Math.max(0.02, Math.min(1, (dl.pct || 0) / 100)) : allDone ? 1 : 0;
+  if (el.downloadsRingArc) {
+    el.downloadsRingArc.setAttribute("stroke-dasharray", circumference.toFixed(2));
+    el.downloadsRingArc.setAttribute("stroke-dashoffset", (circumference * (1 - frac)).toFixed(2));
+  }
+
+  if (el.downloadsCircleCenter) {
+    el.downloadsCircleCenter.innerHTML = "";
+    if (shutdownCd) {
+      el.downloadsCircleCenter.textContent = `${Math.ceil(dl.shutdown.countdown_sec || 0)}s`;
+    } else if (isActive) {
+      el.downloadsCircleCenter.textContent = `${Math.round(Math.min(99, dl.pct || 0))}%`;
+    } else if (allDone) {
+      el.downloadsCircleCenter.innerHTML =
+        '<svg class="downloads-arrow-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+        '<path d="M3.5 8.5L6.5 11.5L12.5 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    } else {
+      el.downloadsCircleCenter.innerHTML =
+        '<svg class="downloads-arrow-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+        '<path d="M8 2.5V10.5M8 10.5L4.75 7.25M8 10.5L11.25 7.25M3 13.25H13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    }
+  }
+
+  if (el.downloadsCircleBadge) {
+    el.downloadsCircleBadge.className = "downloads-circle-badge";
+    if (liveCount > 1) {
+      el.downloadsCircleBadge.textContent = String(liveCount);
+    } else if (!isActive && (hasFailed || dl.disk?.insufficient_space)) {
+      el.downloadsCircleBadge.textContent = "!";
+      el.downloadsCircleBadge.classList.add("err");
+    } else if (!isActive && (hasPaused || dl.disk?.low_space)) {
+      el.downloadsCircleBadge.textContent = "⏸";
+      el.downloadsCircleBadge.classList.add("warn");
+    } else {
+      el.downloadsCircleBadge.classList.add("hidden");
+    }
+  }
+
+  // 2. Render Hover Quick-View
+  if (el.downloadsHoverBody) {
+    el.downloadsHoverBody.innerHTML = "";
+    if (shutdownCd) {
+      const sDiv = document.createElement("div");
+      sDiv.style.color = "#f87171";
+      sDiv.style.fontWeight = "700";
+      sDiv.style.marginBottom = "4px";
+      sDiv.textContent = `⏻ PC shutting down in ${Math.ceil(dl.shutdown.countdown_sec || 0)}s — click to cancel`;
+      el.downloadsHoverBody.appendChild(sDiv);
+    }
+    if (isActive) {
+      const top = document.createElement("div");
+      top.className = "downloads-overall-top";
+      const tLeft = document.createElement("span");
+      tLeft.textContent = dl.queued_count > 0 ? `⬇ ${dl.active_count} active · ${dl.queued_count} queued` : `⬇ Installing (${dl.active_count || 1} active)`;
+      const tRight = document.createElement("span");
+      tRight.className = "downloads-overall-pct";
+      tRight.textContent = `${(dl.pct || 0).toFixed(1)}%`;
+      top.append(tLeft, tRight);
+
+      const track = document.createElement("div");
+      track.className = "downloads-progress-track";
+      track.style.marginTop = "6px";
+      const fill = document.createElement("div");
+      fill.className = "downloads-progress-fill";
+      fill.style.width = `${Math.max(2, Math.min(100, dl.pct || 0))}%`;
+      track.appendChild(fill);
+
+      const meta = document.createElement("div");
+      meta.className = "downloads-hover-meta";
+      const mLeft = document.createElement("span");
+      mLeft.textContent = `⚡ ${formatDownloadSpeed(dl.speed_mbps)} · ⏱ ${formatDownloadEta(dl.eta_sec, "downloading")}`;
+      const mRight = document.createElement("span");
+      mRight.textContent = `${formatDownloadBytes(dl.remaining_bytes)} left`;
+      meta.append(mLeft, mRight);
+      el.downloadsHoverBody.append(top, track, meta);
+
+      const liveItems = (dl.items || []).filter((i) =>
+        ["downloading", "extracting", "verifying", "installing", "retrying", "queued"].includes(i.status),
+      );
+      for (const item of liveItems.slice(0, 3)) {
+        const row = document.createElement("div");
+        row.className = "downloads-hover-row";
+        const nm = document.createElement("span");
+        nm.className = "downloads-item-name";
+        nm.textContent = item.name || item.id;
+        const pc = document.createElement("span");
+        pc.className = "downloads-overall-pct";
+        pc.textContent = item.status === "downloading" ? `${Math.round(item.pct || 0)}%` : item.status;
+        row.append(nm, pc);
+        el.downloadsHoverBody.appendChild(row);
+      }
+      if (dl.disk?.warning_message) {
+        const dw = document.createElement("div");
+        dw.style.color = dl.disk.insufficient_space ? "#f87171" : "#fbbf24";
+        dw.style.fontSize = "10px";
+        dw.style.marginTop = "5px";
+        dw.textContent = `⚠ ${dl.disk.warning_message}`;
+        el.downloadsHoverBody.appendChild(dw);
+      }
+      const hint = document.createElement("div");
+      hint.className = "downloads-hover-hint";
+      hint.textContent = "Click circle for full breakdown & controls";
+      el.downloadsHoverBody.appendChild(hint);
+    } else {
+      const top = document.createElement("div");
+      top.className = "downloads-overall-top";
+      const tLeft = document.createElement("span");
+      tLeft.textContent = hasFailed
+        ? `⚠ ${dl.failed_count} download failed`
+        : hasPaused
+          ? `⏸ ${dl.paused_count} download paused`
+          : allDone
+            ? `✓ ${dl.completed_count} install complete`
+            : "⬇ Downloads";
+      const tRight = document.createElement("span");
+      tRight.style.color = "#94a3b8";
+      tRight.style.fontSize = "11px";
+      tRight.textContent = `${readyCount}/${totalModels} ready`;
+      top.append(tLeft, tRight);
+      const hint = document.createElement("div");
+      hint.className = "downloads-hover-hint";
+      hint.textContent = "Click circle for queue, history & download settings.";
+      el.downloadsHoverBody.append(top, hint);
+    }
+  }
+
+  // 3. Banners & Header
+  if (el.downloadsShutdownBanner) {
+    el.downloadsShutdownBanner.classList.toggle("hidden", !shutdownCd);
+    if (shutdownCd && el.downloadsShutdownText) {
+      el.downloadsShutdownText.textContent = `⏻ Shutting down computer in ${Math.ceil(dl.shutdown.countdown_sec || 0)}s…`;
+    }
+  }
+  if (el.downloadsDiskBanner) {
+    const hasWarn = Boolean(dl.disk?.warning_message);
+    el.downloadsDiskBanner.classList.toggle("hidden", !hasWarn);
+    if (hasWarn) {
+      el.downloadsDiskBanner.className = `downloads-alert-banner ${dl.disk.insufficient_space ? "danger" : "warn"}`;
+      el.downloadsDiskBanner.textContent = `⚠ ${dl.disk.warning_message}`;
+    }
+  }
+  if (el.dlTabHistory) {
+    const hc = (dl.history || []).length;
+    el.dlTabHistory.textContent = hc > 0 ? `History (${hc})` : "History";
+  }
+
+  if (el.downloadsDetailStatusPill) {
+    el.downloadsDetailStatusPill.className = "downloads-status-pill";
+    if (isActive) {
+      el.downloadsDetailStatusPill.textContent = `${dl.active_count || 1} active`;
+      el.downloadsDetailStatusPill.classList.add("active");
+    } else if (hasFailed) {
+      el.downloadsDetailStatusPill.textContent = `${dl.failed_count} failed`;
+      el.downloadsDetailStatusPill.classList.add("failed");
+    } else if (allDone) {
+      el.downloadsDetailStatusPill.textContent = "Up to date";
+      el.downloadsDetailStatusPill.classList.add("done");
+    } else {
+      el.downloadsDetailStatusPill.textContent = "Idle";
+    }
+  }
+
+  if (el.btnClearFinishedDownloads) {
+    el.btnClearFinishedDownloads.classList.toggle("hidden", finishedCount === 0);
+  }
+
+  // 4. Overall Queue Card
+  const showOverall = isActive || (dl.paused_count || 0) > 0;
+  if (el.downloadsOverallCard) {
+    el.downloadsOverallCard.classList.toggle("hidden", !showOverall);
+    if (showOverall) {
+      if (el.downloadsCapBadge) {
+        const cap = Number(dl.settings?.speed_limit_mbps || 0);
+        el.downloadsCapBadge.classList.toggle("hidden", cap <= 0);
+        if (cap > 0) el.downloadsCapBadge.textContent = `Cap ${cap} MB/s`;
+      }
+      if (el.downloadsOverallPct) el.downloadsOverallPct.textContent = `${(dl.pct || 0).toFixed(1)}%`;
+      if (el.downloadsOverallBar) el.downloadsOverallBar.style.width = `${Math.max(2, Math.min(100, dl.pct || 0))}%`;
+      if (el.downloadsMetricSpeed) el.downloadsMetricSpeed.textContent = formatDownloadSpeed(dl.speed_mbps);
+      if (el.downloadsMetricEta) el.downloadsMetricEta.textContent = formatDownloadEta(dl.eta_sec, isActive ? "downloading" : "paused");
+      if (el.downloadsMetricDone) el.downloadsMetricDone.textContent = formatDownloadBytes(dl.downloaded_bytes);
+      if (el.downloadsMetricLeft) el.downloadsMetricLeft.textContent = formatDownloadBytes(dl.remaining_bytes);
+      if (el.btnPauseAllDownloads) el.btnPauseAllDownloads.classList.toggle("hidden", !isActive);
+      if (el.btnResumeAllDownloads) el.btnResumeAllDownloads.classList.toggle("hidden", !hasPaused);
+      if (el.chkQueueShutdown) el.chkQueueShutdown.checked = Boolean(dl.shutdown?.enabled);
+    }
+  }
+
+  // 5. Queue Items List
+  if (el.downloadsItemsList) {
+    el.downloadsItemsList.innerHTML = "";
+    const items = dl.items || [];
+    if (items.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "downloads-empty-box";
+      const strong = document.createElement("strong");
+      strong.textContent = "No active or queued downloads";
+      const sub = document.createElement("span");
+      sub.textContent = `${readyCount} of ${totalModels} local AI engines are installed and ready.`;
+      empty.append(strong, sub);
+      el.downloadsItemsList.appendChild(empty);
+    } else {
+      for (const item of items) {
+        const card = document.createElement("div");
+        card.className = "downloads-item-card";
+
+        const top = document.createElement("div");
+        top.className = "downloads-item-top";
+        const nm = document.createElement("span");
+        nm.className = "downloads-item-name";
+        nm.textContent = item.name || item.id;
+
+        const badges = document.createElement("div");
+        badges.className = "downloads-item-badges";
+        const kTag = document.createElement("span");
+        kTag.className = `downloads-mini-tag ${item.kind || "model"}`;
+        kTag.textContent =
+          item.kind === "civitai" ? "Style" : item.kind === "ollama" ? "Director" : item.kind === "dependency" ? "Deps" : "Engine";
+        badges.appendChild(kTag);
+
+        if (item.verified) {
+          const vTag = document.createElement("span");
+          vTag.className = "downloads-mini-tag done";
+          vTag.textContent = "✓ Verified";
+          badges.appendChild(vTag);
+        }
+
+        const sTag = document.createElement("span");
+        const stCls = item.status === "completed" ? "done" : item.status === "paused" || item.status === "retrying" ? "paused" : item.status === "failed" ? "failed" : "";
+        sTag.className = `downloads-mini-tag ${stCls}`.trim();
+        sTag.textContent = item.status === "downloading" ? `${(item.pct || 0).toFixed(0)}%` : item.status;
+        badges.appendChild(sTag);
+        top.append(nm, badges);
+        card.appendChild(top);
+
+        const detailText = item.stage_detail || item.subtitle;
+        if (detailText) {
+          const sub = document.createElement("div");
+          sub.className = "downloads-item-sub";
+          sub.textContent = detailText;
+          card.appendChild(sub);
+        }
+
+        card.appendChild(buildStageStepperEl(item));
+
+        const track = document.createElement("div");
+        track.className = "downloads-progress-track";
+        const fill = document.createElement("div");
+        fill.className = `downloads-progress-fill ${stCls}`.trim();
+        const barPct =
+          item.status === "completed"
+            ? 100
+            : ["extracting", "verifying", "installing"].includes(item.status)
+              ? Math.max(2, Math.min(100, item.stage_pct || 0))
+              : Math.max(0, Math.min(100, item.pct || 0));
+        fill.style.width = `${barPct}%`;
+        track.appendChild(fill);
+        card.appendChild(track);
+
+        const statsRow = document.createElement("div");
+        statsRow.className = "downloads-item-bottom";
+        if (item.status === "downloading") {
+          statsRow.textContent = `${formatDownloadBytes(item.downloaded_bytes)} / ${formatDownloadBytes(item.total_bytes)} · ${formatDownloadBytes(item.remaining_bytes)} left · ${formatDownloadSpeed(item.speed_mbps)} · ETA ${formatDownloadEta(item.eta_sec, item.status)}`;
+        } else if (item.status === "retrying") {
+          statsRow.textContent = `Offline — retrying in ${Math.ceil(item.next_retry_in_sec || 0)}s (attempt ${item.retry_count}/${item.max_retries}) · ${formatDownloadBytes(item.downloaded_bytes)} saved`;
+        } else if (item.status === "completed") {
+          statsRow.textContent = `Installed · ${formatDownloadBytes(Math.max(item.total_bytes || 0, item.downloaded_bytes || 0))}`;
+        } else {
+          statsRow.textContent = `${formatDownloadBytes(item.downloaded_bytes)} / ${formatDownloadBytes(item.total_bytes)} · ${formatDownloadBytes(item.remaining_bytes)} left`;
+        }
+        card.appendChild(statsRow);
+
+        const actRow = document.createElement("div");
+        actRow.className = "downloads-item-actions";
+        const actLeft = document.createElement("div");
+        actLeft.className = "downloads-item-action-left";
+
+        if (item.status !== "completed") {
+          const btnUp = document.createElement("button");
+          btnUp.type = "button";
+          btnUp.className = "btn btn-ghost btn-xs";
+          btnUp.title = "Higher priority";
+          btnUp.textContent = "▲";
+          btnUp.addEventListener("click", () => postDownloadAction("/api/downloads/reorder", { task_id: item.id, direction: "up" }));
+
+          const btnDn = document.createElement("button");
+          btnDn.type = "button";
+          btnDn.className = "btn btn-ghost btn-xs";
+          btnDn.title = "Lower priority";
+          btnDn.textContent = "▼";
+          btnDn.addEventListener("click", () => postDownloadAction("/api/downloads/reorder", { task_id: item.id, direction: "down" }));
+          actLeft.append(btnUp, btnDn);
+        }
+
+        if (item.can_pause) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn btn-ghost btn-xs";
+          b.textContent = "⏸ Pause";
+          b.addEventListener("click", () => postDownloadAction(`/api/downloads/${encodeURIComponent(item.id)}/pause`));
+          actLeft.appendChild(b);
+        }
+        if (item.can_resume) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn btn-secondary btn-xs";
+          b.textContent = "▶ Resume";
+          b.addEventListener("click", () => postDownloadAction(`/api/downloads/${encodeURIComponent(item.id)}/resume`));
+          actLeft.appendChild(b);
+        }
+        if (item.can_retry) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn btn-secondary btn-xs";
+          b.textContent = "↻ Retry";
+          b.addEventListener("click", () => postDownloadAction(`/api/downloads/${encodeURIComponent(item.id)}/retry`));
+          actLeft.appendChild(b);
+        }
+        if (item.can_cancel) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn btn-ghost btn-xs";
+          b.textContent = "✕ Cancel";
+          b.addEventListener("click", () =>
+            postDownloadAction(`/api/downloads/${encodeURIComponent(item.id)}/cancel`, { delete_partial: true }),
+          );
+          actLeft.appendChild(b);
+        }
+
+        const logsArr = item.logs || [];
+        const isLogOpen = downloadsUiState.expandedLogs.has(item.id);
+        const btnLog = document.createElement("button");
+        btnLog.type = "button";
+        btnLog.className = "btn btn-ghost btn-xs";
+        btnLog.textContent = `${isLogOpen ? "▾" : "▸"} Logs (${logsArr.length})`;
+        btnLog.addEventListener("click", () => {
+          if (downloadsUiState.expandedLogs.has(item.id)) downloadsUiState.expandedLogs.delete(item.id);
+          else downloadsUiState.expandedLogs.add(item.id);
+          renderDownloadsCenter(downloadsUiState.lastData);
+        });
+
+        actRow.append(actLeft, btnLog);
+        card.appendChild(actRow);
+
+        if (item.error && item.status === "failed") {
+          const errDiv = document.createElement("div");
+          errDiv.className = "downloads-item-err";
+          errDiv.textContent = item.error;
+          card.appendChild(errDiv);
+        }
+
+        if (isLogOpen) {
+          const logBox = document.createElement("div");
+          logBox.className = "downloads-log-box";
+          if (logsArr.length === 0) {
+            const line = document.createElement("div");
+            line.className = "downloads-log-line";
+            line.textContent = "No log entries yet.";
+            logBox.appendChild(line);
+          } else {
+            for (const entry of logsArr) {
+              const line = document.createElement("div");
+              line.className = `downloads-log-line ${entry.level || "info"}`;
+              line.textContent = `[${entry.stage || "info"}] ${entry.message || ""}`;
+              logBox.appendChild(line);
+            }
+          }
+          card.appendChild(logBox);
+        }
+
+        el.downloadsItemsList.appendChild(card);
+      }
+    }
+  }
+
+  // 6. History Tab
+  const hist = dl.history || [];
+  if (el.downloadsHistoryCount) el.downloadsHistoryCount.textContent = `${hist.length} completed install(s)`;
+  if (el.btnClearDownloadHistory) el.btnClearDownloadHistory.classList.toggle("hidden", hist.length === 0);
+  if (el.downloadsHistoryList) {
+    el.downloadsHistoryList.innerHTML = "";
+    if (hist.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "downloads-empty-box";
+      const strong = document.createElement("strong");
+      strong.textContent = "No completed download history yet";
+      const sub = document.createElement("span");
+      sub.textContent = "Finished installs will be recorded here with verification & speed stats.";
+      empty.append(strong, sub);
+      el.downloadsHistoryList.appendChild(empty);
+    } else {
+      for (const h of hist) {
+        const card = document.createElement("div");
+        card.className = "downloads-item-card";
+        const top = document.createElement("div");
+        top.className = "downloads-item-top";
+        const nm = document.createElement("span");
+        nm.className = "downloads-item-name";
+        nm.textContent = h.name || h.task_id;
+
+        const right = document.createElement("div");
+        right.className = "downloads-item-badges";
+        if (h.verified) {
+          const v = document.createElement("span");
+          v.className = "downloads-mini-tag done";
+          v.textContent = "✓ Verified";
+          right.appendChild(v);
+        }
+        if (h.destination_dir) {
+          const bOpen = document.createElement("button");
+          bOpen.type = "button";
+          bOpen.className = "btn btn-ghost btn-xs";
+          bOpen.title = "Open destination folder";
+          bOpen.textContent = "📂";
+          bOpen.addEventListener("click", () => postDownloadAction("/api/downloads/open-folder", { path: h.destination_dir }));
+          right.appendChild(bOpen);
+        }
+        const bDel = document.createElement("button");
+        bDel.type = "button";
+        bDel.className = "btn btn-ghost btn-xs";
+        bDel.title = "Remove from history";
+        bDel.textContent = "✕";
+        bDel.addEventListener("click", async () => {
+          await apiCall(`/api/downloads/history/${encodeURIComponent(h.entry_id)}`, "DELETE");
+          await refreshGeneratorStatus();
+        });
+        right.appendChild(bDel);
+        top.append(nm, right);
+
+        const meta = document.createElement("div");
+        meta.className = "downloads-item-bottom";
+        meta.textContent = `${formatDownloadBytes(h.size_bytes)} · ${Math.round(h.duration_sec || 0)}s · avg ${formatDownloadSpeed(h.avg_speed_mbps)}`;
+        card.append(top, meta);
+        if (h.destination_dir) {
+          const p = document.createElement("div");
+          p.className = "downloads-item-sub";
+          p.textContent = h.destination_dir;
+          card.appendChild(p);
+        }
+        el.downloadsHistoryList.appendChild(card);
+      }
+    }
+  }
+
+  // 7. Settings Tab Sync
+  const s = dl.settings || {};
+  if (el.dlSpeedPresetRow) {
+    const curSpd = Number(s.speed_limit_mbps || 0);
+    el.dlSpeedPresetRow.querySelectorAll("button[data-speed]").forEach((btn) => {
+      btn.classList.toggle("active-chip", Math.abs(Number(btn.dataset.speed) - curSpd) < 0.05);
+    });
+  }
+  if (el.dlConcurrentRow) {
+    const curC = Number(s.max_concurrent || 2);
+    el.dlConcurrentRow.querySelectorAll("button[data-conc]").forEach((btn) => {
+      btn.classList.toggle("active-chip", Number(btn.dataset.conc) === curC);
+    });
+  }
+  if (!downloadsUiState.settingsHydrated) {
+    if (el.inputDlSpeedLimit) el.inputDlSpeedLimit.value = String(s.speed_limit_mbps || 0);
+    if (el.inputDlDestDir) el.inputDlDestDir.value = s.custom_destination || "";
+    downloadsUiState.settingsHydrated = true;
+  }
+  if (el.dlSettingsFreeText && dl.disk?.total_bytes > 0) {
+    el.dlSettingsFreeText.textContent = `${formatDownloadBytes(dl.disk.free_bytes)} free`;
+  }
+  if (el.chkDlVerify) el.chkDlVerify.checked = s.verify_integrity !== false;
+  if (el.chkDlAutoDeps) el.chkDlAutoDeps.checked = s.auto_install_dependencies !== false;
+  if (el.chkDlAutoRetry) el.chkDlAutoRetry.checked = s.auto_retry_on_disconnect !== false;
+  if (el.chkDlAutoResume) el.chkDlAutoResume.checked = s.auto_resume_on_startup !== false;
+  if (el.chkDlNotify) el.chkDlNotify.checked = s.desktop_notifications !== false;
+  if (el.chkSettingsShutdown) el.chkSettingsShutdown.checked = Boolean(dl.shutdown?.enabled);
+
+  if (el.downloadsFooterReadyText) {
+    el.downloadsFooterReadyText.textContent =
+      dl.disk?.total_bytes > 0
+        ? `${formatDownloadBytes(dl.disk.free_bytes)} free · ${readyCount}/${totalModels} ready`
+        : `${readyCount}/${totalModels} engines ready`;
+  }
+}
+
+if (el.btnDownloadsCircle) {
+  el.btnDownloadsCircle.addEventListener("mouseenter", () => {
+    downloadsUiState.hovering = true;
+    if (!downloadsUiState.detailOpen && el.downloadsHoverCard) {
+      el.downloadsHoverCard.classList.remove("hidden");
+    }
+  });
+  el.btnDownloadsCircle.addEventListener("mouseleave", () => {
+    downloadsUiState.hovering = false;
+    if (el.downloadsHoverCard) {
+      el.downloadsHoverCard.classList.add("hidden");
+    }
+  });
+  el.btnDownloadsCircle.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    setDownloadsDetailOpen(!downloadsUiState.detailOpen);
+  });
+}
+
+if (el.btnCloseDownloadsDetail) el.btnCloseDownloadsDetail.addEventListener("click", () => setDownloadsDetailOpen(false));
+if (el.btnClearFinishedDownloads) el.btnClearFinishedDownloads.addEventListener("click", () => postDownloadAction("/api/downloads/clear-finished"));
+if (el.btnPauseAllDownloads) el.btnPauseAllDownloads.addEventListener("click", () => postDownloadAction("/api/downloads/pause-all"));
+if (el.btnResumeAllDownloads) el.btnResumeAllDownloads.addEventListener("click", () => postDownloadAction("/api/downloads/resume-all"));
+if (el.btnClearDownloadHistory) el.btnClearDownloadHistory.addEventListener("click", () => postDownloadAction("/api/downloads/history/clear"));
+if (el.btnCancelShutdown) {
+  el.btnCancelShutdown.addEventListener("click", () =>
+    postDownloadAction("/api/downloads/shutdown", { enabled: false, cancel_countdown: true }),
+  );
+}
+
+for (const btn of [el.dlTabQueue, el.dlTabHistory, el.dlTabSettings]) {
+  if (btn) btn.addEventListener("click", () => setDownloadsTab(btn.dataset.dltab || "queue"));
+}
+
+if (el.dlSpeedPresetRow) {
+  el.dlSpeedPresetRow.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-speed]");
+    if (!btn) return;
+    const v = Number(btn.dataset.speed || 0);
+    if (el.inputDlSpeedLimit) el.inputDlSpeedLimit.value = String(v);
+    postDownloadAction("/api/downloads/settings", { speed_limit_mbps: v });
+  });
+}
+if (el.btnSaveDlSpeedLimit) {
+  el.btnSaveDlSpeedLimit.addEventListener("click", () => {
+    const v = Math.max(0, Number(el.inputDlSpeedLimit?.value || 0));
+    postDownloadAction("/api/downloads/settings", { speed_limit_mbps: v });
+  });
+}
+if (el.dlConcurrentRow) {
+  el.dlConcurrentRow.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-conc]");
+    if (!btn) return;
+    postDownloadAction("/api/downloads/settings", { max_concurrent: Number(btn.dataset.conc || 2) });
+  });
+}
+if (el.btnSaveDlDestDir) {
+  el.btnSaveDlDestDir.addEventListener("click", () =>
+    postDownloadAction("/api/downloads/settings", { custom_destination: (el.inputDlDestDir?.value || "").trim() }),
+  );
+}
+if (el.btnResetDlDestDir) {
+  el.btnResetDlDestDir.addEventListener("click", () => {
+    if (el.inputDlDestDir) el.inputDlDestDir.value = "";
+    postDownloadAction("/api/downloads/settings", { custom_destination: "" });
+  });
+}
+
+for (const [chk, key] of [
+  [el.chkDlVerify, "verify_integrity"],
+  [el.chkDlAutoDeps, "auto_install_dependencies"],
+  [el.chkDlAutoRetry, "auto_retry_on_disconnect"],
+  [el.chkDlAutoResume, "auto_resume_on_startup"],
+  [el.chkDlNotify, "desktop_notifications"],
+]) {
+  if (chk) chk.addEventListener("change", () => postDownloadAction("/api/downloads/settings", { [key]: chk.checked }));
+}
+for (const chk of [el.chkQueueShutdown, el.chkSettingsShutdown]) {
+  if (chk) {
+    chk.addEventListener("change", () =>
+      postDownloadAction("/api/downloads/shutdown", { enabled: chk.checked, cancel_countdown: !chk.checked }),
+    );
+  }
+}
+
+if (el.btnDownloadsOpenModels) {
+  el.btnDownloadsOpenModels.addEventListener("click", () => {
+    setDownloadsDetailOpen(false);
+    if (el.btnOpenModels) el.btnOpenModels.click();
+  });
+}
+
+document.addEventListener("click", (ev) => {
+  if (!downloadsUiState.detailOpen || !el.downloadsAnchor) return;
+  if (!el.downloadsAnchor.contains(ev.target)) {
+    setDownloadsDetailOpen(false);
+  }
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && downloadsUiState.detailOpen) {
+    setDownloadsDetailOpen(false);
+  }
+  if (ev.key === "Escape" && hwUiState.detailOpen) {
+    setHardwareDetailOpen(false);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// ClipForge 7-Tab, 3-Mode Resource Manager + Header Settings Gear
+// ---------------------------------------------------------------------------
+const hwUiState = {
+  detailOpen: false,
+  hovering: false,
+  activeTab: "overview",
+  displayMode: "floating",
+  showSettings: false,
+  graphRange: "60s",
+  visibleLines: { gpu: true, vram: true, cpu: true, ram: true, temp: false, power: false },
+  compatModel: "wan22_i2v",
+  compatRes: "1024x1024",
+  compatBatch: 1,
+  compatOffload: false,
+  compatEval: null,
+  lastData: null,
+  pollTimer: null,
+};
+
+function hwNum(v) {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function hwColorForPct(pct) {
+  const n = hwNum(pct);
+  if (n === null) return "#94a3b8";
+  if (n >= 90) return "#ef4444";
+  if (n >= 75) return "#f59e0b";
+  if (n >= 45) return "#06b6d4";
+  return "#10b981";
+}
+
+function rmFmtTemp(c, unit) {
+  const n = hwNum(c);
+  if (n === null) return "Unavailable";
+  return unit === "F" ? `${Math.round((n * 9) / 5 + 32)}°F` : `${Math.round(n)}°C`;
+}
+
+function rmFmtMemGb(gb, unit) {
+  const n = hwNum(gb);
+  if (n === null) return "Unavailable";
+  if (unit === "MB") return `${Math.round(n * 1024)} MB`;
+  if (unit === "GiB") return `${n.toFixed(1)} GiB`;
+  return `${n.toFixed(1)} GB`;
+}
+
+function rmEl(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function setHardwareTab(tabName) {
+  hwUiState.activeTab = tabName;
+  if (el.rmNavRail) {
+    el.rmNavRail.querySelectorAll(".rm-nav-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.rmtab === tabName);
+    });
+  }
+  if (hwUiState.lastData) renderResourceManagerBody(hwUiState.lastData);
+}
+
+function setRmDisplayMode(mode) {
+  hwUiState.displayMode = mode;
+  if (el.hardwareDetailPanel) {
+    el.hardwareDetailPanel.classList.remove("rm-mode-floating", "rm-mode-docked", "rm-mode-expanded");
+    el.hardwareDetailPanel.classList.add(`rm-mode-${mode}`);
+  }
+  if (el.rmModeRow) {
+    el.rmModeRow.querySelectorAll("button[data-rmmode]").forEach((b) => {
+      b.classList.toggle("active-chip", b.dataset.rmmode === mode);
+    });
+  }
+}
+
+function setHardwareDetailOpen(open) {
+  hwUiState.detailOpen = Boolean(open);
+  if (hwUiState.detailOpen && downloadsUiState.detailOpen) {
+    setDownloadsDetailOpen(false);
+  }
+  if (el.hardwareDetailPanel) el.hardwareDetailPanel.classList.toggle("hidden", !hwUiState.detailOpen);
+  if (el.btnHardwareCircle) {
+    el.btnHardwareCircle.classList.toggle("open", hwUiState.detailOpen);
+    el.btnHardwareCircle.setAttribute("aria-expanded", String(hwUiState.detailOpen));
+  }
+  if (el.hardwareHoverCard) {
+    el.hardwareHoverCard.classList.toggle("hidden", hwUiState.detailOpen || !hwUiState.hovering);
+  }
+  if (hwUiState.detailOpen) {
+    pollHardwareLive();
+  }
+}
+
+async function pollHardwareLive() {
+  try {
+    const hw = await apiCall(`/api/resources/snapshot?range=${encodeURIComponent(hwUiState.graphRange)}`);
+    renderHardwareMonitor(hw, false);
+    const mon = hw.monitoring || {};
+    const baseMs = Math.max(250, Math.min(10000, Number(mon.refresh_ms || 1000)));
+    const delay =
+      hwUiState.detailOpen || hw.benchmarks?.running
+        ? baseMs
+        : mon.reduce_when_closed !== false
+          ? Math.max(2500, baseMs)
+          : baseMs;
+    clearTimeout(hwUiState.pollTimer);
+    hwUiState.pollTimer = setTimeout(pollHardwareLive, delay);
+  } catch (_) {
+    clearTimeout(hwUiState.pollTimer);
+    hwUiState.pollTimer = setTimeout(pollHardwareLive, 3500);
+  }
+}
+
+function buildMultiSeriesSvg(seriesPairs, height = 110) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "hw-spark-svg");
+  svg.style.height = `${height}px`;
+  svg.setAttribute("viewBox", `0 0 460 ${height}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+
+  for (const frac of [0.25, 0.5, 0.75]) {
+    const ln = document.createElementNS(ns, "line");
+    const y = height - height * frac;
+    ln.setAttribute("x1", "0");
+    ln.setAttribute("x2", "460");
+    ln.setAttribute("y1", y.toFixed(1));
+    ln.setAttribute("y2", y.toFixed(1));
+    ln.setAttribute("stroke", "rgba(70,84,112,0.35)");
+    ln.setAttribute("stroke-width", "1");
+    svg.appendChild(ln);
+  }
+
+  for (const [vals, col, maxScale] of seriesPairs) {
+    if (!Array.isArray(vals) || vals.length < 2) continue;
+    const denom = Math.max(1, Number(maxScale || 100));
+    let seg = [];
+    const flush = () => {
+      if (seg.length >= 2) {
+        const pl = document.createElementNS(ns, "polyline");
+        pl.setAttribute("fill", "none");
+        pl.setAttribute("stroke", col);
+        pl.setAttribute("stroke-width", "1.75");
+        pl.setAttribute("points", seg.join(" "));
+        svg.appendChild(pl);
+      }
+      seg = [];
+    };
+    vals.forEach((rawV, i) => {
+      const v = hwNum(rawV);
+      if (v === null) {
+        flush();
+        return;
+      }
+      const x = (i / Math.max(1, vals.length - 1)) * 452 + 4;
+      const y = height - 4 - (Math.max(0, Math.min(denom, v)) / denom) * (height - 10);
+      seg.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    });
+    flush();
+  }
+  return svg;
+}
+
+async function postHwAction(path, body = {}) {
+  try {
+    const res = await apiCall(path, "POST", body);
+    if (res.result?.message) showToast(res.result.message, res.result.ok === false ? "warning" : "info");
+    if (res.hardware) renderHardwareMonitor(res.hardware, false);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+function renderSettingsDrawer(hw) {
+  if (!el.rmSettingsDrawer) return;
+  el.rmSettingsDrawer.classList.toggle("hidden", !hwUiState.showSettings);
+  if (!hwUiState.showSettings) return;
+  const m = hw.monitoring || {};
+  el.rmSettingsDrawer.innerHTML = "";
+
+  const r1 = rmEl("div", "downloads-settings-row");
+  r1.append(rmEl("span", "rm-card-title", "⚙ Monitoring Settings"));
+  const closeBtn = rmEl("button", "btn btn-ghost btn-xs", "Done");
+  closeBtn.type = "button";
+  closeBtn.addEventListener("click", () => {
+    hwUiState.showSettings = false;
+    renderSettingsDrawer(hw);
+  });
+  r1.append(closeBtn);
+  el.rmSettingsDrawer.append(r1);
+
+  const chipGroup = (label, opts, current, key) => {
+    const row = rmEl("div", "downloads-settings-row");
+    row.append(rmEl("span", "downloads-item-sub", label));
+    const chips = rmEl("div", "downloads-chip-row");
+    for (const [val, txt] of opts) {
+      const b = rmEl("button", `btn btn-ghost btn-xs ${current === val ? "active-chip" : ""}`, txt);
+      b.type = "button";
+      b.addEventListener("click", () => postHwAction("/api/resources/settings", { [key]: val }));
+      chips.append(b);
+    }
+    row.append(chips);
+    return row;
+  };
+
+  el.rmSettingsDrawer.append(
+    chipGroup("Refresh interval", [[250, "250ms"], [500, "500ms"], [1000, "1s"], [2000, "2s"], [5000, "5s"], [10000, "10s"]], Number(m.refresh_ms || 1000), "refresh_ms"),
+    chipGroup("Toolbar ring metric", [["gpu", "GPU"], ["vram", "VRAM"], ["cpu", "CPU"], ["ram", "RAM"], ["pressure", "Pressure"]], m.ring_metric || "gpu", "ring_metric"),
+    chipGroup("Temperature unit", [["C", "°C"], ["F", "°F"]], m.temp_unit || "C", "temp_unit"),
+    chipGroup("Memory display unit", [["GB", "GB"], ["GiB", "GiB"], ["MB", "MB"]], m.mem_unit || "GB", "mem_unit"),
+    chipGroup("VRAM warning threshold", [[80, "80%"], [88, "88%"], [92, "92%"], [95, "95%"]], Math.round(Number(m.warn_vram_pct || 88)), "warn_vram_pct"),
+  );
+}
+
+function renderResourceManagerBody(hw) {
+  if (!el.rmTabContent || !hw) return;
+  const r = hw.readings || {};
+  const s = hw.specs || {};
+  const mon = hw.monitoring || {};
+  const det = hw.detailed_hardware || {};
+  const ai = hw.ai_summary || {};
+  const health = hw.health || {};
+  const tab = hwUiState.activeTab;
+
+  el.rmTabContent.innerHTML = "";
+  const tu = mon.temp_unit || "C";
+  const mu = mon.mem_unit || "GB";
+
+  if (tab === "overview") {
+    const grid = rmEl("div", "rm-summary-grid");
+    const drv = (r.storage || [])[0];
+    const totP = hwNum(det.reported_total_power_w) ?? hwNum(r.gpu_power_w);
+    const cards = [
+      ["GPU", hwNum(r.gpu_util_pct) !== null ? `${Math.round(r.gpu_util_pct)}%` : "Unavailable", `${rmFmtTemp(r.gpu_temp_c, tu)} · ${hwNum(r.gpu_power_w) !== null ? `${Math.round(r.gpu_power_w)} W` : "Power N/A"}`, hwNum(r.gpu_util_pct), hwColorForPct(r.gpu_util_pct)],
+      ["VRAM", hwNum(r.vram_used_gb) !== null && hwNum(r.vram_total_gb) !== null ? `${rmFmtMemGb(r.vram_used_gb, mu)} / ${rmFmtMemGb(r.vram_total_gb, mu)}` : "Unavailable", hwNum(r.vram_total_gb) !== null && hwNum(r.vram_used_gb) !== null ? `${rmFmtMemGb(Math.max(0, r.vram_total_gb - r.vram_used_gb), mu)} remaining` : "No VRAM", hwNum(r.vram_pct), hwColorForPct(r.vram_pct)],
+      ["CPU", hwNum(r.cpu_util_pct) !== null ? `${Math.round(r.cpu_util_pct)}%` : "Unavailable", `${rmFmtTemp(r.cpu_temp_c, tu)} · ${hwNum(r.cpu_clock_mhz) !== null ? `${(r.cpu_clock_mhz / 1000).toFixed(2)} GHz` : `${s.cpu_threads || 0}T`}`, hwNum(r.cpu_util_pct), hwColorForPct(r.cpu_util_pct)],
+      ["RAM", hwNum(r.ram_used_gb) !== null && hwNum(r.ram_total_gb) !== null ? `${rmFmtMemGb(r.ram_used_gb, mu)} / ${rmFmtMemGb(r.ram_total_gb, mu)}` : "Unavailable", hwNum(r.ram_total_gb) !== null && hwNum(r.ram_used_gb) !== null ? `${rmFmtMemGb(Math.max(0, r.ram_total_gb - r.ram_used_gb), mu)} available` : "Unavailable", hwNum(r.ram_pct), hwColorForPct(r.ram_pct)],
+      [drv ? `STORAGE (${drv.volume})` : "STORAGE", drv ? `${Math.round(drv.pct)}%` : "Unavailable", drv ? `${Math.round(drv.free_gb)} GB free of ${Math.round(drv.total_gb)} GB` : "No volume", drv ? hwNum(drv.pct) : null, hwColorForPct(drv ? drv.pct : null)],
+      ["POWER", totP !== null ? `${Math.round(totP)} W` : "Unavailable", hwNum(r.cpu_power_w) !== null ? "Reported CPU + GPU" : "Reported GPU power", totP !== null ? (totP / Math.max(100, hwNum(r.gpu_power_limit_w) || 450)) * 100 : null, totP !== null ? "#a855f7" : "#94a3b8"],
+    ];
+    for (const [lbl, val, sub, pct, col] of cards) {
+      const c = rmEl("div", "rm-card");
+      c.append(rmEl("div", "rm-kv-label", lbl));
+      const v = rmEl("div", "downloads-metric-val", val);
+      v.style.color = col;
+      v.style.fontSize = "15px";
+      c.append(v, rmEl("div", "downloads-item-sub", sub));
+      const bar = rmEl("div", "hw-mini-bar");
+      const bf = rmEl("div", "hw-mini-bar-fill");
+      bf.style.width = `${pct !== null ? Math.max(0, Math.min(100, pct)) : 0}%`;
+      bf.style.background = col;
+      bar.append(bf);
+      c.append(bar);
+      grid.append(c);
+    }
+    el.rmTabContent.append(grid);
+
+    const gCard = rmEl("div", "rm-card");
+    const gHead = rmEl("div", "downloads-settings-row");
+    gHead.append(rmEl("span", "rm-card-title", "Live Utilization & Telemetry"));
+    const ranges = rmEl("div", "downloads-chip-row");
+    for (const rk of ["60s", "5m", "15m", "1h", "session"]) {
+      const b = rmEl("button", `btn btn-ghost btn-xs ${hwUiState.graphRange === rk ? "active-chip" : ""}`, rk);
+      b.type = "button";
+      b.addEventListener("click", () => {
+        hwUiState.graphRange = rk;
+        pollHardwareLive();
+      });
+      ranges.append(b);
+    }
+    gHead.append(ranges);
+    gCard.append(gHead);
+
+    const ser = hw.history_window?.series || hw.history || {};
+    const legRow = rmEl("div", "downloads-chip-row");
+    const seriesDefs = [
+      ["gpu", "GPU", ser.gpu_util || [], "#22d3ee", 100],
+      ["vram", "VRAM", ser.vram_pct || [], "#a855f7", 100],
+      ["cpu", "CPU", ser.cpu_util || [], "#fbbf24", 100],
+      ["ram", "RAM", ser.ram_pct || [], "#34d399", 100],
+      ["temp", "GPU Temp", ser.gpu_temp || [], "#ef4444", 100],
+      ["power", "Power", ser.gpu_power || [], "#818cf8", hwNum(r.gpu_power_limit_w) || 450],
+    ];
+    const activePairs = [];
+    for (const [k, lbl, vals, col, maxS] of seriesDefs) {
+      const on = Boolean(hwUiState.visibleLines[k]);
+      const b = rmEl("button", `btn btn-ghost btn-xs ${on ? "active-chip" : ""}`, `${on ? "●" : "○"} ${lbl}`);
+      b.type = "button";
+      b.style.color = on ? col : "#94a3b8";
+      b.addEventListener("click", () => {
+        hwUiState.visibleLines[k] = !hwUiState.visibleLines[k];
+        renderResourceManagerBody(hw);
+      });
+      legRow.append(b);
+      if (on) activePairs.push([vals, col, maxS]);
+    }
+    gCard.append(legRow, buildMultiSeriesSvg(activePairs, 125));
+    el.rmTabContent.append(gCard);
+
+    const aiCard = rmEl("div", "rm-card");
+    aiCard.append(rmEl("div", "rm-card-title", "AI Generation Summary"));
+    const kvs = rmEl("div", "rm-kv-grid");
+    for (const [k, v] of [
+      ["Loaded Models", String(ai.loaded_models ?? 0)],
+      ["Jobs", `${ai.active_jobs ?? 0} active · ${ai.queued_jobs ?? 0} queued`],
+      ["Active Backend", ai.active_backend || "CPU Fallback"],
+      ["Profile", ai.profile || "auto"],
+      ["Selected GPU", ai.selected_gpu || s.gpu_name || "None"],
+      ["Model VRAM", rmFmtMemGb(ai.total_model_vram_gb ?? 0, mu)],
+      ["Available VRAM", rmFmtMemGb(ai.available_gen_vram_gb, mu)],
+      ["ComfyUI", ai.comfyui_online ? "Online" : "Offline"],
+    ]) {
+      const cell = rmEl("div");
+      cell.append(rmEl("div", "rm-kv-label", k), rmEl("div", "rm-kv-val", v));
+      kvs.append(cell);
+    }
+    aiCard.append(kvs);
+    el.rmTabContent.append(aiCard);
+
+    for (const w of health.warnings || []) {
+      const wb = rmEl("div", `downloads-alert-banner ${w.severity === "critical" ? "danger" : "warn"}`);
+      wb.append(rmEl("span", "", `⚠ ${w.title}: ${w.detail}`));
+      if (w.action_label) {
+        const ab = rmEl("button", "btn btn-secondary btn-xs", w.action_label);
+        ab.type = "button";
+        ab.addEventListener("click", () => {
+          if (w.action_id === "unload_inactive") postHwAction("/api/resources/models/unload-inactive");
+          else if (w.action_id === "switch_eco") postHwAction("/api/hardware/profile", { profile: "eco_quiet" });
+          else if (w.action_id === "clean_temp") postHwAction("/api/resources/storage/clean-temp");
+          else if (w.action_id === "open_compat") setHardwareTab("compatibility");
+        });
+        wb.append(ab);
+      }
+      el.rmTabContent.append(wb);
+    }
+
+    const qa = rmEl("div", "rm-card");
+    qa.append(rmEl("div", "rm-card-title", "Quick Actions"));
+    const qRow = rmEl("div", "downloads-chip-row");
+    for (const [lbl, fn] of [
+      ["🧹 Unload Inactive Models", () => postHwAction("/api/resources/models/unload-inactive")],
+      ["♻ Release Cache", () => postHwAction("/api/hardware/free-memory")],
+      ["📋 Processes", () => setHardwareTab("processes")],
+      ["✓ Compatibility", () => setHardwareTab("compatibility")],
+      ["🩺 Diagnostics", () => { setHardwareTab("diagnostics"); postHwAction("/api/resources/diagnostics/run"); }],
+    ]) {
+      const b = rmEl("button", "btn btn-secondary btn-xs", lbl);
+      b.type = "button";
+      b.addEventListener("click", fn);
+      qRow.append(b);
+    }
+    qa.append(qRow);
+    el.rmTabContent.append(qa);
+    return;
+  }
+
+  if (tab === "hardware") {
+    for (const g of det.gpus || []) {
+      const gc = rmEl("div", "rm-card");
+      const gh = rmEl("div", "downloads-settings-row");
+      gh.append(rmEl("span", "rm-card-title", `${g.name} (${g.vendor || "GPU"} · ${g.provider || "None"})`), rmEl("span", "downloads-mini-tag done", g.is_primary ? "Selected" : `GPU ${g.index}`));
+      const kvs = rmEl("div", "rm-kv-grid");
+      for (const [k, v] of [
+        ["Utilization", hwNum(g.util_pct) !== null ? `${Math.round(g.util_pct)}%` : "Unavailable"],
+        ["Temperature", rmFmtTemp(g.temp_c, tu)],
+        ["Power", hwNum(g.power_w) !== null ? `${Math.round(g.power_w)} W` : "Unavailable"],
+        ["Core Clock", hwNum(g.core_clock_mhz) !== null ? `${g.core_clock_mhz} MHz` : "Unavailable"],
+        ["Fan Speed", hwNum(g.fan_pct) !== null ? `${Math.round(g.fan_pct)}%` : "Unavailable"],
+        ["Memory Clock", hwNum(g.mem_clock_mhz) !== null ? `${g.mem_clock_mhz} MHz` : "Unavailable"],
+        ["Hotspot Temp", rmFmtTemp(g.hotspot_temp_c, tu)],
+        ["Throttle", g.thermal_throttling === true ? "Throttling!" : g.thermal_throttling === false ? "Normal" : "Unavailable"],
+      ]) {
+        const cell = rmEl("div");
+        cell.append(rmEl("div", "rm-kv-label", k), rmEl("div", "rm-kv-val", v));
+        kvs.append(cell);
+      }
+      gc.append(gh, kvs);
+      if (g.history_util && g.history_util.length >= 2) {
+        gc.append(buildMultiSeriesSvg([[g.history_util, "#22d3ee", 100]], 52));
+      }
+      el.rmTabContent.append(gc);
+    }
+    const cpu = det.cpu || {};
+    const cc = rmEl("div", "rm-card");
+    cc.append(rmEl("div", "rm-card-title", `Processor — ${cpu.name || s.cpu_name || "CPU"}`), rmEl("div", "downloads-item-sub", `Util: ${hwNum(cpu.util_pct) !== null ? `${Math.round(cpu.util_pct)}%` : "Unavailable"} · Temp: ${rmFmtTemp(cpu.temp_c, tu)} · Clock: ${hwNum(cpu.clock_mhz) !== null ? `${cpu.clock_mhz} MHz` : "Unavailable"} · Threads: ${cpu.logical_threads || s.cpu_threads || 0}`));
+    el.rmTabContent.append(cc);
+
+    const mem = det.memory || {};
+    const mc = rmEl("div", "rm-card");
+    mc.append(rmEl("div", "rm-card-title", "System Memory"), rmEl("div", "downloads-item-sub", `Used: ${rmFmtMemGb(mem.used_gb, mu)} / ${rmFmtMemGb(mem.total_gb, mu)} · Avail: ${rmFmtMemGb(mem.available_gb, mu)} · Committed: ${rmFmtMemGb(mem.committed_gb, mu)} · Pressure: ${mem.pressure || "Unknown"}`));
+    el.rmTabContent.append(mc);
+
+    const st = det.storage || {};
+    const sc = rmEl("div", "rm-card");
+    sc.append(rmEl("div", "rm-card-title", "Storage & ClipForge Directories"));
+    for (const d of st.drives || []) {
+      sc.append(rmEl("div", "downloads-item-sub", `${d.volume} (${d.label}): ${Math.round(d.free_gb)} GB free / ${Math.round(d.total_gb)} GB (${Math.round(d.pct)}%)`));
+    }
+    el.rmTabContent.append(sc);
+
+    const net = det.network || {};
+    const nc = rmEl("div", "rm-card");
+    nc.append(rmEl("div", "rm-card-title", `Network — ${net.adapter || "Adapter"}`), rmEl("div", "downloads-item-sub", `Down: ${hwNum(net.download_mbps) !== null ? `${net.download_mbps} MB/s` : "Unavailable"} · Up: ${hwNum(net.upload_mbps) !== null ? `${net.upload_mbps} MB/s` : "Unavailable"} · Model Traffic: ${net.clipforge_download_mbps || 0} MB/s`));
+    el.rmTabContent.append(nc);
+    return;
+  }
+
+  if (tab === "models") {
+    const ms = hw.models_state || {};
+    const hdr = rmEl("div", "rm-card");
+    const top = rmEl("div", "downloads-settings-row");
+    top.append(rmEl("span", "rm-card-title", `Loaded Models (${ms.loaded_count || 0}) · Attributed: ${rmFmtMemGb((ms.attributed_model_vram_mb || 0) / 1024, mu)} · Other: ${rmFmtMemGb(ms.other_allocations_mb != null ? ms.other_allocations_mb / 1024 : null, mu)}`));
+    const uBtn = rmEl("button", "btn btn-secondary btn-xs", "🧹 Unload Inactive");
+    uBtn.type = "button";
+    uBtn.addEventListener("click", () => postHwAction("/api/resources/models/unload-inactive"));
+    top.append(uBtn);
+    hdr.append(top, rmEl("div", "downloads-item-sub", ms.selective_unload_note || ""));
+    el.rmTabContent.append(hdr);
+
+    for (const m of (ms.items || []).slice(0, 30)) {
+      const card = rmEl("div", "rm-card");
+      const r1 = rmEl("div", "downloads-settings-row");
+      r1.append(rmEl("span", "rm-card-title", `${m.name} [${m.status}]`), rmEl("span", "downloads-mini-tag", m.vram_mb != null ? `${rmFmtMemGb(m.vram_mb / 1024, mu)} (${m.memory_source})` : "Unloaded"));
+      const r2 = rmEl("div", "downloads-item-sub", `${m.category} · ${m.quantization}/${m.precision} · ${m.file_size_gb != null ? `${m.file_size_gb} GB` : "N/A"} · ${m.source}`);
+      const act = rmEl("div", "downloads-chip-row");
+      const pBtn = rmEl("button", "btn btn-ghost btn-xs", m.pinned ? "Unpin" : "📌 Pin");
+      pBtn.type = "button";
+      pBtn.addEventListener("click", () => postHwAction(`/api/resources/models/${encodeURIComponent(m.id)}/pin`, { pinned: !m.pinned }));
+      act.append(pBtn);
+      card.append(r1, r2, act);
+      el.rmTabContent.append(card);
+    }
+    return;
+  }
+
+  if (tab === "processes") {
+    const ps = hw.processes_state || {};
+    const hdr = rmEl("div", "rm-card");
+    hdr.append(rmEl("div", "rm-card-title", `Processes — ${ps.active_jobs || 0} active · ${ps.queued_jobs || 0} queued · ${ps.active_downloads || 0} downloads`));
+    el.rmTabContent.append(hdr);
+
+    for (const p of ps.items || []) {
+      const card = rmEl("div", "rm-card");
+      const r1 = rmEl("div", "downloads-settings-row");
+      r1.append(rmEl("span", "rm-card-title", `${p.name} (${p.status})`), rmEl("span", "downloads-mini-tag", p.category));
+      const r2 = rmEl("div", "downloads-item-sub", `Backend: ${p.backend} · VRAM: ${p.vram_mb != null ? rmFmtMemGb(p.vram_mb / 1024, mu) : "Unavailable"} · RAM: ${p.ram_mb != null ? rmFmtMemGb(p.ram_mb / 1024, mu) : "Unavailable"} · ${p.stage || ""}`);
+      card.append(r1, r2);
+      if (p.can_cancel) {
+        const cBtn = rmEl("button", "btn btn-ghost btn-xs", "✕ Cancel");
+        cBtn.type = "button";
+        cBtn.addEventListener("click", () => postHwAction(`/api/resources/processes/${encodeURIComponent(p.id)}/action`, { action: "cancel", confirmed: true }));
+        card.append(cBtn);
+      }
+      el.rmTabContent.append(card);
+    }
+    return;
+  }
+
+  if (tab === "compatibility") {
+    const bc = rmEl("div", "rm-card");
+    bc.append(rmEl("div", "rm-card-title", "Acceleration Backends"));
+    for (const b of hw.backends || []) {
+      bc.append(rmEl("div", "downloads-item-sub", `${b.name}: ${b.status}${b.detail ? ` (${b.detail})` : ""}`));
+    }
+    el.rmTabContent.append(bc);
+
+    const ic = rmEl("div", "rm-card");
+    ic.append(rmEl("div", "rm-card-title", "Interactive Model Compatibility Checker"));
+    const controls = rmEl("div", "downloads-chip-row");
+    const sel = document.createElement("select");
+    sel.className = "select-compact";
+    for (const c of hw.compatibility || []) {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = c.name;
+      if (c.id === hwUiState.compatModel) opt.selected = true;
+      sel.append(opt);
+    }
+    sel.addEventListener("change", () => { hwUiState.compatModel = sel.value; });
+    const evalBtn = rmEl("button", "btn btn-primary btn-xs", "Evaluate");
+    evalBtn.type = "button";
+    evalBtn.addEventListener("click", async () => {
+      try {
+        const res = await apiCall("/api/resources/compatibility/check", "POST", {
+          model_id: hwUiState.compatModel,
+          resolution: hwUiState.compatRes,
+          batch_size: hwUiState.compatBatch,
+          enable_offload: hwUiState.compatOffload,
+        });
+        hwUiState.compatEval = res.evaluation;
+        renderResourceManagerBody(hw);
+      } catch (err) { showToast(err.message, "error"); }
+    });
+    controls.append(sel, evalBtn);
+    ic.append(controls);
+    if (hwUiState.compatEval) {
+      const ev = hwUiState.compatEval;
+      ic.append(rmEl("div", "rm-card-title", `${ev.model_name} — ${ev.verdict_label}`), rmEl("div", "downloads-item-sub", ev.summary));
+      for (const rec of ev.recommendations || []) {
+        ic.append(rmEl("div", "downloads-item-sub", `• ${rec}`));
+      }
+    }
+    el.rmTabContent.append(ic);
+
+    const dc = rmEl("div", "rm-card");
+    dc.append(rmEl("div", "rm-card-title", "Dependency Validation"));
+    for (const d of hw.dependencies || []) {
+      dc.append(rmEl("div", "downloads-item-sub", `${d.name}: [${d.status}] ${d.version} — ${d.detail}`));
+    }
+    el.rmTabContent.append(dc);
+    return;
+  }
+
+  if (tab === "performance") {
+    const ps = hw.settings || {};
+    const pc = rmEl("div", "rm-card");
+    pc.append(rmEl("div", "rm-card-title", `Performance Profile (Recommended: ${s.recommended_profile || "auto"})`));
+    const prow = rmEl("div", "downloads-chip-row");
+    for (const [pid, lbl] of [["auto", "Automatic"], ["max_performance", "Max Perf"], ["balanced", "Balanced"], ["low_vram", "Low-Memory"], ["background", "Background"], ["eco_quiet", "Eco / Quiet"]]) {
+      const b = rmEl("button", `btn btn-ghost btn-xs ${ps.profile === pid ? "active-chip" : ""}`, lbl);
+      b.type = "button";
+      b.addEventListener("click", () => postHwAction("/api/hardware/profile", { profile: pid }));
+      prow.append(b);
+    }
+    pc.append(prow);
+    const rrow = rmEl("div", "downloads-chip-row");
+    rrow.append(rmEl("span", "downloads-item-sub", "Reserved VRAM:"));
+    for (const g of [1, 1.5, 2, 3, 4]) {
+      const b = rmEl("button", `btn btn-ghost btn-xs ${Math.abs((ps.reserve_vram_gb || 2) - g) < 0.1 ? "active-chip" : ""}`, `${g} GB`);
+      b.type = "button";
+      b.addEventListener("click", () => postHwAction("/api/hardware/profile", { reserve_vram_gb: g }));
+      rrow.append(b);
+    }
+    pc.append(rrow);
+    const cleanBtn = rmEl("button", "btn btn-secondary btn-xs", "🗑 Clean Temp Cache");
+    cleanBtn.type = "button";
+    cleanBtn.addEventListener("click", () => postHwAction("/api/resources/storage/clean-temp"));
+    pc.append(cleanBtn);
+    el.rmTabContent.append(pc);
+
+    const b = hw.benchmarks || {};
+    const bc = rmEl("div", "rm-card");
+    const bh = rmEl("div", "downloads-settings-row");
+    bh.append(rmEl("span", "rm-card-title", "System Performance Benchmark"));
+    const rb = rmEl("button", "btn btn-primary btn-xs", b.running ? "Running…" : "⚡ Run Benchmark");
+    rb.type = "button";
+    rb.disabled = Boolean(b.running);
+    rb.addEventListener("click", () => postHwAction("/api/hardware/benchmark/run"));
+    bh.append(rb);
+    bc.append(bh);
+    if ((b.quick_runs || []).length > 0) {
+      const last = b.quick_runs[0];
+      bc.append(rmEl("div", "downloads-item-sub", `Score: ${last.score}/100 (${last.rating}) · CPU ${last.cpu_hash_mbps} MB/s · RAM ${last.ram_bandwidth_gbps} GB/s · Encode (${last.encode_codec}) ${last.encode_fps} fps`));
+    }
+    el.rmTabContent.append(bc);
+    return;
+  }
+
+  // History & Diagnostics Tab
+  const ser = hw.history_window?.series || hw.history || {};
+  const hc = rmEl("div", "rm-card");
+  hc.append(
+    rmEl("div", "rm-card-title", `Resource History (${hwUiState.graphRange})`),
+    buildMultiSeriesSvg([[ser.gpu_util || [], "#22d3ee", 100], [ser.vram_pct || [], "#a855f7", 100], [ser.cpu_util || [], "#fbbf24", 100], [ser.ram_pct || [], "#34d399", 100]], 120),
+  );
+  el.rmTabContent.append(hc);
+
+  const dc = rmEl("div", "rm-card");
+  dc.append(rmEl("div", "rm-card-title", "Diagnostics & Sanitized Exports"));
+  const drow = rmEl("div", "downloads-chip-row");
+  const runD = rmEl("button", "btn btn-primary btn-xs", "🩺 Run Diagnostics");
+  runD.type = "button";
+  runD.addEventListener("click", () => postHwAction("/api/resources/diagnostics/run"));
+  drow.append(runD);
+  for (const fmt of ["txt", "json", "csv"]) {
+    const a = rmEl("a", "btn btn-secondary btn-xs", `Export ${fmt.toUpperCase()}`);
+    a.href = withToken(`/api/resources/diagnostics/export?format=${fmt}&range=${encodeURIComponent(hwUiState.graphRange)}`);
+    a.download = `clipforge_diagnostics.${fmt}`;
+    drow.append(a);
+  }
+  const clrH = rmEl("button", "btn btn-ghost btn-xs", "Clear History");
+  clrH.type = "button";
+  clrH.addEventListener("click", () => postHwAction("/api/resources/history/clear"));
+  drow.append(clrH);
+  dc.append(drow);
+  if (hw.last_diagnostics?.checks) {
+    for (const c of hw.last_diagnostics.checks) {
+      dc.append(rmEl("div", "downloads-item-sub", `[${c.status.toUpperCase()}] ${c.name}: ${c.detail}`));
+    }
+  }
+  el.rmTabContent.append(dc);
+
+  const ec = rmEl("div", "rm-card");
+  ec.append(rmEl("div", "rm-card-title", `System Event Log (${(hw.events || []).length})`));
+  for (const ev of (hw.events || []).slice(0, 20)) {
+    ec.append(rmEl("div", "downloads-item-sub", `[${ev.category}] ${ev.message}`));
+  }
+  el.rmTabContent.append(ec);
+}
+
+function renderHardwareMonitor(hw, partial) {
+  if (!el.btnHardwareCircle || !hw) return;
+  if (partial && hwUiState.lastData && (!hw.backends || hw.backends.length === 0)) {
+    hw = {
+      ...hwUiState.lastData,
+      readings: hw.readings || hwUiState.lastData.readings,
+      specs: hw.specs || hwUiState.lastData.specs,
+      history: hw.history || hwUiState.lastData.history,
+    };
+  }
+  hwUiState.lastData = hw;
+
+  const r = hw.readings || {};
+  const s = hw.specs || {};
+  const mon = hw.monitoring || {};
+  const ai = hw.ai_summary || {};
+  const health = hw.health || {};
+  const tu = mon.temp_unit || "C";
+  const mu = mon.mem_unit || "GB";
+
+  const ringMetric = mon.ring_metric || "gpu";
+  let ringPct = hwNum(r.gpu_util_pct) ?? hwNum(r.vram_pct) ?? hwNum(r.cpu_util_pct);
+  if (ringMetric === "vram") ringPct = hwNum(r.vram_pct) ?? hwNum(r.gpu_util_pct) ?? hwNum(r.cpu_util_pct);
+  else if (ringMetric === "cpu") ringPct = hwNum(r.cpu_util_pct);
+  else if (ringMetric === "ram") ringPct = hwNum(r.ram_pct);
+  else if (ringMetric === "pressure") {
+    const vals = [r.gpu_util_pct, r.vram_pct, r.cpu_util_pct, r.ram_pct].map(hwNum).filter((v) => v !== null);
+    ringPct = vals.length ? Math.max(...vals) : null;
+  }
+
+  const ringFrac = ringPct !== null ? Math.max(0.03, Math.min(1, ringPct / 100)) : 0;
+  const ringCol = mon.paused ? "#94a3b8" : health.level === "critical" ? "#ef4444" : health.level === "warning" ? "#f59e0b" : hwColorForPct(ringPct);
+
+  const circ = 2 * Math.PI * 15;
+  if (el.hardwareRingArc) {
+    el.hardwareRingArc.setAttribute("stroke-dasharray", circ.toFixed(2));
+    el.hardwareRingArc.setAttribute("stroke-dashoffset", (circ * (1 - ringFrac)).toFixed(2));
+    el.hardwareRingArc.style.stroke = ringCol;
+  }
+  const wavePath = document.getElementById("hardwareWavePath");
+  if (wavePath) wavePath.setAttribute("stroke", ringCol);
+
+  if (el.hardwareHoverBody) {
+    el.hardwareHoverBody.innerHTML = "";
+    const top = rmEl("div", "downloads-overall-top");
+    top.append(rmEl("span", "", "System Monitoring"), rmEl("span", "downloads-mini-tag", mon.paused ? "Paused" : "Live"));
+    el.hardwareHoverBody.append(top);
+    const prov = s.gpu_provider && s.gpu_provider !== "None" ? ` · ${s.gpu_provider}` : "";
+    el.hardwareHoverBody.append(rmEl("div", "downloads-item-sub", `${s.gpu_name || "No supported GPU"}${prov}`));
+
+    const rows = [
+      ["GPU", hwNum(r.gpu_util_pct) !== null ? `${Math.round(r.gpu_util_pct)}%` : "Unavailable", hwNum(r.gpu_util_pct)],
+      ["VRAM", hwNum(r.vram_used_gb) !== null && hwNum(r.vram_total_gb) !== null ? `${rmFmtMemGb(r.vram_used_gb, mu)} / ${rmFmtMemGb(r.vram_total_gb, mu)}` : "Unavailable", hwNum(r.vram_pct)],
+      ["CPU", hwNum(r.cpu_util_pct) !== null ? `${Math.round(r.cpu_util_pct)}%` : "Unavailable", hwNum(r.cpu_util_pct)],
+      ["RAM", hwNum(r.ram_used_gb) !== null && hwNum(r.ram_total_gb) !== null ? `${rmFmtMemGb(r.ram_used_gb, mu)} / ${rmFmtMemGb(r.ram_total_gb, mu)}` : "Unavailable", hwNum(r.ram_pct)],
+    ];
+    for (const [lbl, val, pct] of rows) {
+      const row = rmEl("div", "downloads-hover-row");
+      const v = rmEl("span", "", val);
+      v.style.color = hwColorForPct(pct);
+      row.append(rmEl("span", "", lbl), v);
+      const bar = rmEl("div", "hw-mini-bar");
+      const bf = rmEl("div", "hw-mini-bar-fill");
+      bf.style.width = `${pct !== null ? Math.max(0, Math.min(100, pct)) : 0}%`;
+      bf.style.background = hwColorForPct(pct);
+      bar.append(bf);
+      el.hardwareHoverBody.append(row, bar);
+    }
+    el.hardwareHoverBody.append(
+      rmEl("div", "downloads-hover-meta", `GPU ${rmFmtTemp(r.gpu_temp_c, tu)} · Models ${ai.loaded_models ?? 0} · Jobs ${ai.active_jobs ?? 0} · ${hw.settings?.profile || "auto"}`),
+      rmEl("div", "downloads-hover-hint", "Click to open Resource Manager"),
+    );
+  }
+
+  if (el.hwTierBadge) el.hwTierBadge.textContent = health.status || "System operational";
+  if (el.rmRefreshBadge) {
+    const ms = Number(mon.refresh_ms || 1000);
+    el.rmRefreshBadge.textContent = mon.paused ? "Paused" : ms < 1000 ? `Refresh: ${ms}ms` : `Refresh: ${ms / 1000}s`;
+  }
+  if (el.btnRmPause) el.btnRmPause.textContent = mon.paused ? "▶" : "⏸";
+  if (el.rmFooterLeft) el.rmFooterLeft.textContent = `Local system · ${mon.paused ? "Monitoring paused" : "Monitoring active"}`;
+  if (el.rmFooterRight) el.rmFooterRight.textContent = ai.comfyui_online ? `ComfyUI Online${ai.comfyui_latency_ms != null ? ` (${Math.round(ai.comfyui_latency_ms)} ms)` : ""}` : "ComfyUI Offline";
+
+  if (hwUiState.detailOpen) {
+    renderSettingsDrawer(hw);
+    renderResourceManagerBody(hw);
+  }
+}
+
+if (el.btnHardwareCircle) {
+  el.btnHardwareCircle.addEventListener("mouseenter", () => {
+    hwUiState.hovering = true;
+    if (!hwUiState.detailOpen && el.hardwareHoverCard) el.hardwareHoverCard.classList.remove("hidden");
+  });
+  el.btnHardwareCircle.addEventListener("mouseleave", () => {
+    hwUiState.hovering = false;
+    if (el.hardwareHoverCard) el.hardwareHoverCard.classList.add("hidden");
+  });
+  el.btnHardwareCircle.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    setHardwareDetailOpen(!hwUiState.detailOpen);
+  });
+}
+if (el.btnCloseHardwareDetail) el.btnCloseHardwareDetail.addEventListener("click", () => setHardwareDetailOpen(false));
+if (el.btnRmSettings) {
+  el.btnRmSettings.addEventListener("click", () => {
+    hwUiState.showSettings = !hwUiState.showSettings;
+    if (hwUiState.lastData) renderSettingsDrawer(hwUiState.lastData);
+  });
+}
+if (el.btnRmPause) {
+  el.btnRmPause.addEventListener("click", () => {
+    const paused = Boolean(hwUiState.lastData?.monitoring?.paused);
+    postHwAction("/api/resources/settings", { paused: !paused });
+  });
+}
+if (el.rmModeRow) {
+  el.rmModeRow.addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-rmmode]");
+    if (b) setRmDisplayMode(b.dataset.rmmode || "floating");
+  });
+}
+if (el.rmNavRail) {
+  el.rmNavRail.addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-rmtab]");
+    if (b) setHardwareTab(b.dataset.rmtab || "overview");
+  });
+}
+document.addEventListener("click", (ev) => {
+  if (!hwUiState.detailOpen || hwUiState.displayMode === "docked" || !el.hardwareAnchor) return;
+  if (!el.hardwareAnchor.contains(ev.target)) setHardwareDetailOpen(false);
+});
+pollHardwareLive();
 
 // Bootstrap
 (async function init() {

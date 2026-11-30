@@ -1,5 +1,8 @@
+pub mod downloads;
+pub mod hardware;
 pub mod modals;
 pub mod panels;
+pub mod resource_manager;
 pub mod simple;
 pub mod studio;
 pub mod timeline;
@@ -12,6 +15,11 @@ use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke
 use serde_json::json;
 
 pub fn render_main_layout(app: &mut ClipForgeApp, ctx: &egui::Context) {
+    let mut dl_circle_hovered = false;
+    let mut dl_circle_clicked = false;
+    let mut hw_circle_hovered = false;
+    let mut hw_circle_clicked = false;
+
     // 1. Top Command Bar
     egui::TopBottomPanel::top("top_bar")
         .exact_height(46.0)
@@ -106,6 +114,17 @@ pub fn render_main_layout(app: &mut ClipForgeApp, ctx: &egui::Context) {
 
                 // Right-aligned actions
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (hov, clk) = downloads::render_downloads_circle(app, ui);
+                    dl_circle_hovered = hov;
+                    dl_circle_clicked = clk;
+                    if clk && app.show_downloads_popover {
+                        app.show_hardware_popover = false;
+                    }
+
+                    let (h_hov, h_clk) = hardware::render_hardware_circle(app, ui);
+                    hw_circle_hovered = h_hov;
+                    hw_circle_clicked = h_clk;
+
                     if app.ui_mode == UiMode::Pro {
                         if ui.add(primary_button("🎬 Render MP4")).clicked() {
                             app.show_render_modal = true;
@@ -166,6 +185,11 @@ pub fn render_main_layout(app: &mut ClipForgeApp, ctx: &egui::Context) {
                 });
             });
         });
+
+    // Optional Docked Right Resource Manager Sidebar (sits cleanly beside Simple & Pro workspaces)
+    if app.show_hardware_popover && app.rm_display_mode == "docked" {
+        hardware::render_docked_sidebar(app, ctx);
+    }
 
     if app.ui_mode == UiMode::Simple {
         simple::render_simple_workspace(app, ctx);
@@ -343,8 +367,10 @@ pub fn render_main_layout(app: &mut ClipForgeApp, ctx: &egui::Context) {
         });
     } // end Pro NLE mode
 
-    // 6. Modals
+    // 6. Modals & Top-Right Downloads / Hardware Overlays
     modals::render_all_modals(app, ctx);
+    downloads::render_downloads_overlays(app, ctx, dl_circle_hovered, dl_circle_clicked);
+    hardware::render_hardware_overlays(app, ctx, hw_circle_hovered, hw_circle_clicked);
 
     // 7. Animated Floating Toast Notifications (smooth slide-in + fade-out overlay)
     if !app.toasts.is_empty() {

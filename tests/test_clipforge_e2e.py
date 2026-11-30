@@ -1451,6 +1451,779 @@ def test_suno_speech_workflow_and_music_mix(tmp_path: Path, monkeypatch) -> None
         assert r_spk.json()["job_id"]
 
 
+def test_unified_downloads_summary_and_clear_finished(tmp_path: Path, monkeypatch) -> None:
+    """Verify unified downloads telemetry (speed, ETA, downloaded/remaining bytes) and clear-finished endpoint."""
+    from clipforge import civitai, director, generator
+
+    ws = tmp_path / "ws_downloads"
+    eng = ProjectEngine(workspace_dir=ws)
+    monkeypatch.setattr(web_server, "engine", eng)
+
+    dm = generator.ModelDownloadManager(comfy_dir=tmp_path / "comfy")
+    cm = civitai.CivitaiDownloadManager(comfy_dir=tmp_path / "comfy")
+    om = director.OllamaPullManager()
+    monkeypatch.setattr(web_server, "download_manager", dm)
+    monkeypatch.setattr(web_server, "civitai_download_manager", cm)
+    monkeypatch.setattr(web_server, "ollama_pull_manager", om)
+
+    # Seed 1 active built-in model download (400 MiB / 1000 MiB at 20 MB/s -> 600 MiB left, ETA 30s)
+    mb = 1024 * 1024
+    dm._states["z_image_turbo"] = generator.DownloadState(
+        model_id="z_image_turbo",
+        status="downloading",
+        current_file="z_image_turbo.gguf",
+        file_index=2,
+        total_files=3,
+        downloaded_bytes=400 * mb,
+        total_bytes=1000 * mb,
+        speed_mbps=20.0,
+    )
+    # Seed 1 active CivitAI download (100 MiB / 500 MiB at 10 MB/s -> 400 MiB left, ETA 40s)
+    cm._states["civitai_99"] = civitai.CivitaiDownloadState(
+        download_id="civitai_99",
+        name="Neon Cinema LoRA",
+        filename="neon_cinema.safetensors",
+        target_subdir="loras",
+        model_type="LORA",
+        base_model="ZImageTurbo",
+        status="downloading",
+        downloaded_bytes=100 * mb,
+        total_bytes=500 * mb,
+        speed_mbps=10.0,
+    )
+    # Seed 1 completed model download
+    dm._states["face_swap"] = generator.DownloadState(
+        model_id="face_swap",
+        status="completed",
+        file_index=2,
+        total_files=2,
+        downloaded_bytes=250 * mb,
+        total_bytes=250 * mb,
+        speed_mbps=0.0,
+    )
+
+    client = TestClient(web_server.app)
+    token = re.search(r'<meta name="clipforge-token" content="([^"]+)"', client.get("/").text).group(1)
+    hdrs = {"X-ClipForge-Token": token}
+
+    r_dl = client.get("/api/downloads", headers=hdrs)
+    assert r_dl.status_code == 200
+    dl = r_dl.json()
+    assert dl["active_count"] == 2
+    assert dl["completed_count"] == 1
+    assert dl["downloaded_bytes"] == 500 * mb
+    assert dl["total_bytes"] == 1500 * mb
+    assert dl["remaining_bytes"] == 1000 * mb
+    assert dl["pct"] == pytest.approx(33.3, abs=0.2)
+    assert dl["speed_mbps"] == pytest.approx(30.0, abs=0.1)
+    assert dl["eta_sec"] == pytest.approx(33.3, abs=0.3)
+    assert [it["status"] for it in dl["items"]] == ["downloading", "downloading", "completed"]
+
+    # Active downloads must remain after clearing finished history
+    r_clr = client.post("/api/downloads/clear-finished", headers=hdrs)
+    assert r_clr.status_code == 200
+    assert r_clr.json()["cleared"] == 1
+    assert r_clr.json()["downloads"]["active_count"] == 2
+    assert r_clr.json()["downloads"]["completed_count"] == 0
+    assert len(r_clr.json()["downloads"]["items"]) == 2
+
+
+def test_full_download_manager_capabilities(tmp_path: Path, monkeypatch) -> None:
+    """Verify all 15 Download Manager features: verification, extraction, speed limit, concurrency,
+    priority reorder, pause/resume/cancel/retry, persistence, auto-deps, disconnect retry,
+    disk warnings, custom destination YAML, history, logs, notifications, and safe shutdown."""
+    import hashlib
+    import struct
+    import time
+    import zipfile
+    import httpx
+    from clipforge import download_center as dc_mod
+
+    ws = tmp_path / "ws_dl_full"
+    comfy = tmp_path / "comfy_default"
+    custom_dest = tmp_path / "custom_models_drive"
+    (comfy / "models").mkdir(parents=True, exist_ok=True)
+
+    # 1. File integrity verification: valid safetensors + SHA-256, GGUF magic, HTML rejection, bad hash rejection
+    hdr_json = json.dumps({"__metadata__": {"format": "pt"}}).encode("utf-8")
+    valid_st_bytes = struct.pack("<Q", len(hdr_json)) + hdr_json + b"\x00" * 64
+    st_file = tmp_path / "good.safetensors"
+    st_file.write_bytes(valid_st_bytes)
+    st_sha = hashlib.sha256(valid_st_bytes).hexdigest()
+
+    ok, algo, _det, digest = dc_mod.verify_downloaded_file(st_file, expected_size=len(valid_st_bytes), expected_sha256=st_sha)
+    assert ok and algo == "sha256" and digest == st_sha
+
+    ok_bad, _, err_bad, _ = dc_mod.verify_downloaded_file(st_file, expected_sha256="0" * 64)
+    assert not ok_bad and "SHA-256 mismatch" in err_bad
+
+    gguf_file = tmp_path / "model.gguf"
+    gguf_file.write_bytes(b"GGUF" + b"\x00" * 32)
+    ok_gg, _, _, _ = dc_mod.verify_downloaded_file(gguf_file)
+    assert ok_gg
+
+    html_fake = tmp_path / "corrupt.safetensors"
+    html_fake.write_bytes(b"<!DOCTYPE html><html><body>404</body></html>")
+    ok_html, _, err_html, _ = dc_mod.verify_downloaded_file(html_fake)
+    assert not ok_html and "HTML" in err_html
+
+    # 2. Safe archive extraction + Zip-Slip protection
+    good_zip = tmp_path / "pack.zip"
+    with zipfile.ZipFile(good_zip, "w") as zf:
+        zf.writestr("nested/hello.txt", "clipforge-ok")
+    ext_dir = tmp_path / "extracted"
+    extracted = dc_mod.extract_archive_safe(good_zip, ext_dir)
+    assert len(extracted) == 1 and (ext_dir / "nested" / "hello.txt").read_text() == "clipforge-ok"
+
+    evil_zip = tmp_path / "evil.zip"
+    with zipfile.ZipFile(evil_zip, "w") as zf:
+        zf.writestr("../escape.txt", "bad")
+    with pytest.raises(ValueError, match="Unsafe archive entry"):
+        dc_mod.extract_archive_safe(evil_zip, ext_dir)
+
+    # 3. TokenBucketLimiter speed throttling
+    limiter = dc_mod.TokenBucketLimiter(limit_mbps=0.5)  # 512 KB/s
+    limiter._tokens = 0.0
+    t0 = time.perf_counter()
+    limiter.consume(128 * 1024)  # ~0.25s
+    elapsed = time.perf_counter() - t0
+    assert elapsed >= 0.12
+
+    # 4. DownloadCenter settings, custom destination ComfyUI YAML, priority reorder, pause/resume/cancel/retry,
+    #    persistence across restart, disconnect auto-retry, notifications, and safe shutdown countdown
+    notifs: list[tuple[str, str]] = []
+    shutdown_called = {"count": 0}
+
+    center = dc_mod.DownloadCenter(
+        workspace_dir=ws,
+        default_comfy_dir=comfy,
+        shutdown_executor=lambda: (shutdown_called.__setitem__("count", shutdown_called["count"] + 1) or True),
+        notifier=lambda t, m: notifs.append((t, m)),
+    )
+    # Pause scheduler while testing deterministic queue state transitions
+    center._stop_scheduler = True
+
+    updated = center.update_settings(
+        {
+            "speed_limit_mbps": 12.5,
+            "max_concurrent": 1,
+            "custom_destination": str(custom_dest),
+            "auto_install_dependencies": True,
+            "desktop_notifications": True,
+            "auto_retry_on_disconnect": True,
+            "auto_resume_on_startup": True,
+            "verify_integrity": True,
+        }
+    )
+    assert updated["speed_limit_mbps"] == 12.5
+    assert updated["max_concurrent"] == 1
+    assert center.extra_model_paths_file.exists()
+    assert "clipforge_custom:" in center.extra_model_paths_file.read_text(encoding="utf-8")
+
+    # Seed 3 paused/queued tasks & verify priority reordering
+    t1 = dc_mod.DownloadTask(id="task_a", kind="model", name="Model A", priority=10, status="queued", total_bytes=1000)
+    t2 = dc_mod.DownloadTask(id="task_b", kind="model", name="Model B", priority=20, status="queued", total_bytes=2000)
+    t3 = dc_mod.DownloadTask(id="task_c", kind="model", name="Model C", priority=30, status="queued", total_bytes=3000)
+    center._tasks = {"task_a": t1, "task_b": t2, "task_c": t3}
+
+    order = center.reorder(task_id="task_c", direction="top")
+    assert order[0] == "task_c"
+    order2 = center.reorder(task_id="task_c", direction="down")
+    assert order2[1] == "task_c"
+
+    # Pause -> Resume -> Cancel -> Retry
+    assert center.pause("task_a")
+    assert center._tasks["task_a"].status == "paused"
+    assert center.resume("task_a")
+    assert center._tasks["task_a"].status == "queued"
+    assert center.cancel("task_b", delete_partial=True)
+    assert center._tasks["task_b"].status == "canceled"
+    assert center.retry("task_b")
+    assert center._tasks["task_b"].status == "queued"
+
+    # Auto-retry after internet disconnect
+    center._handle_task_exception(center._tasks["task_a"], httpx.ConnectError("network down"))
+    assert center._tasks["task_a"].status == "retrying"
+    assert center._tasks["task_a"].retry_count == 1
+    assert any("Network error" in lg["message"] for lg in center._tasks["task_a"].logs)
+
+    # Automatic companion dependency installation for CivitAI model
+    center.enqueue_civitai(
+        version_id=12345,
+        download_url="https://civitai.com/api/download/models/12345",
+        filename="zenith_zit.safetensors",
+        name="Zenith ZiT",
+        model_type="Checkpoint",
+        base_model="ZImageTurbo",
+        size_mb=500.0,
+    )
+    assert "dep_z_image_turbo" in center._tasks
+    assert center._tasks["dep_z_image_turbo"].dependency_for == "civitai_12345"
+
+    # Completion -> History + Notification + Safe Shutdown Countdown + Cancel
+    center.set_shutdown(enabled=True)
+    for tid in list(center._tasks.keys()):
+        if tid != "task_c":
+            center._tasks[tid].status = "completed"
+    center._record_completion_locked(center._tasks["task_c"], [str(custom_dest / "models" / "c.safetensors")])
+    center._maybe_arm_shutdown_locked()
+    summary_armed = center.get_summary()
+    assert summary_armed["shutdown"]["countdown_active"] is True
+    assert len(summary_armed["history"]) == 1
+    assert len(notifs) >= 1
+
+    # Cancel shutdown countdown cleanly
+    shut_after = center.set_shutdown(enabled=False, cancel_countdown=True)
+    assert shut_after["countdown_active"] is False and shut_after["enabled"] is False
+    assert shutdown_called["count"] == 0
+
+    # Disk space warning check
+    monkeypatch.setattr(
+        dc_mod.shutil,
+        "disk_usage",
+        lambda _p: type("U", (), {"free": 1 * 1024**3, "total": 100 * 1024**3, "used": 99 * 1024**3})(),
+    )
+    center._tasks["task_disk"] = dc_mod.DownloadTask(
+        id="task_disk", kind="model", name="Huge Model", status="queued", total_bytes=8 * 1024**3
+    )
+    disk = center.get_disk_info()
+    assert disk["low_space"] is True and disk["insufficient_space"] is True and disk["warning_message"]
+
+    # Persistence across restart (settings + queue + history restored; shutdown NEVER persisted)
+    center.set_shutdown(enabled=True)
+    center.persist_now()
+    center2 = dc_mod.DownloadCenter(workspace_dir=ws, default_comfy_dir=comfy)
+    center2._stop_scheduler = True
+    restored = center2.restore_from_disk()
+    assert restored >= 1
+    assert center2.settings.speed_limit_mbps == 12.5
+    assert center2.settings.max_concurrent == 1
+    assert len(center2._history) == 1
+    assert center2.get_summary()["shutdown"]["enabled"] is False
+
+    # HTTP API smoke test for new /api/downloads/* endpoints
+    eng = ProjectEngine(workspace_dir=ws)
+    monkeypatch.setattr(web_server, "engine", eng)
+    monkeypatch.setattr(web_server, "download_center", center2)
+    client = TestClient(web_server.app)
+    token = re.search(r'<meta name="clipforge-token" content="([^"]+)"', client.get("/").text).group(1)
+    hdrs = {"X-ClipForge-Token": token}
+
+    r_get = client.get("/api/downloads/settings", headers=hdrs)
+    assert r_get.status_code == 200 and r_get.json()["settings"]["max_concurrent"] == 1
+
+    r_set = client.post("/api/downloads/settings", headers=hdrs, json={"max_concurrent": 3, "speed_limit_mbps": 0})
+    assert r_set.status_code == 200 and r_set.json()["settings"]["max_concurrent"] == 3
+
+    r_shut = client.post("/api/downloads/shutdown", headers=hdrs, json={"enabled": True})
+    assert r_shut.status_code == 200 and r_shut.json()["shutdown"]["enabled"] is True
+
+    r_hist = client.post("/api/downloads/history/clear", headers=hdrs)
+    assert r_hist.status_code == 200 and r_hist.json()["cleared"] == 1
+
+
+def test_live_hardware_monitoring_compatibility_profiles_and_benchmarks(tmp_path: Path, monkeypatch) -> None:
+    """Verify Live Hardware Monitor: telemetry readings/history, model VRAM compatibility warnings,
+    performance profiles + ComfyUI launch args, memory cleanup, and quick + real-job benchmarks."""
+    import time
+    from clipforge.hardware_monitor import HardwareMonitor
+
+    ws = tmp_path / "ws_hw"
+    mon = HardwareMonitor(workspace_dir=ws)
+    mon.sample_once(probe_temp=False)
+    snap = mon.get_snapshot(include_compatibility=True)
+
+    # 1. Telemetry & specs structure
+    assert "gpu_util_pct" in snap["readings"]
+    assert "vram_used_gb" in snap["readings"]
+    assert "ram_total_gb" in snap["readings"]
+    assert "cpu_util_pct" in snap["readings"]
+    assert "storage" in snap["readings"]
+    assert len(snap["history"]["cpu_util"]) >= 1
+    assert len(snap["compatibility"]) >= 10
+
+    # 2. Model compatibility warnings across simulated GPU tiers (0GB CPU-only, 8GB, 24GB)
+    c_cpu = mon.build_model_compatibility(vram_mb_override=0.0, ram_gb_override=16.0)
+    assert any(x["id"] == "wan22_i2v" and x["status"] == "warning" for x in c_cpu)
+    assert any(x["id"] == "kokoro_tts" and x["status"] == "optimal" for x in c_cpu)
+
+    c_8g = mon.build_model_compatibility(vram_mb_override=8192.0, ram_gb_override=16.0)
+    assert any(x["id"] == "z_image_turbo" and x["status"] == "optimal" for x in c_8g)
+    assert any(x["id"] == "ace_step_music_xl" and x["status"] == "warning" for x in c_8g)
+
+    c_24g = mon.build_model_compatibility(vram_mb_override=24576.0, ram_gb_override=64.0)
+    assert all(x["status"] == "optimal" for x in c_24g)
+
+    # 3. Performance profiles & ComfyUI launch args persistence
+    assert mon.get_comfyui_launch_args(8192) == ["--lowvram", "--reserve-vram", "1.5"]
+    assert mon.get_comfyui_launch_args(24576) == ["--reserve-vram", "2.0"]
+
+    mon.update_profile({"profile": "low_vram"})
+    assert mon.get_comfyui_launch_args(24576) == ["--lowvram", "--reserve-vram", "1.5"]
+    assert mon.settings.auto_free_after_job is True
+
+    mon.update_profile({"profile": "max_performance"})
+    assert mon.get_comfyui_launch_args(24576) == ["--highvram", "--reserve-vram", "1.0"]
+
+    mon_reload = HardwareMonitor(workspace_dir=ws)
+    mon_reload.configure_workspace(ws)
+    assert mon_reload.settings.profile == "max_performance"
+
+    # 4. Real AI job benchmark + Quick hardware benchmark + HTTP APIs
+    mon.record_job_benchmark(model_id="z_image_turbo", kind="image", duration_sec=4.2, steps=8)
+    assert len(mon.get_snapshot(include_compatibility=False)["benchmarks"]["job_runs"]) == 1
+
+    eng = ProjectEngine(workspace_dir=ws)
+    monkeypatch.setattr(web_server, "engine", eng)
+    monkeypatch.setattr(web_server, "hardware_monitor", mon)
+    client = TestClient(web_server.app)
+    token = re.search(r'<meta name="clipforge-token" content="([^"]+)"', client.get("/").text).group(1)
+    hdrs = {"X-ClipForge-Token": token}
+
+    r_live = client.get("/api/hardware/live", headers=hdrs)
+    assert r_live.status_code == 200
+    assert r_live.json()["specs"]["cpu_threads"] >= 1
+
+    r_prof = client.post("/api/hardware/profile", headers=hdrs, json={"profile": "balanced"})
+    assert r_prof.status_code == 200 and r_prof.json()["settings"]["profile"] == "balanced"
+
+    r_free = client.post("/api/hardware/free-memory", headers=hdrs)
+    assert r_free.status_code == 200 and "freed_vram_mb" in r_free.json()["result"]
+
+    r_bench = client.post("/api/hardware/benchmark/run", headers=hdrs)
+    assert r_bench.status_code == 200
+    deadline = time.monotonic() + 20.0
+    while time.monotonic() < deadline:
+        st_b = client.get("/api/hardware/live", headers=hdrs).json()["benchmarks"]
+        if not st_b["running"] and len(st_b["quick_runs"]) >= 1:
+            break
+        time.sleep(0.25)
+    final_b = client.get("/api/hardware/live", headers=hdrs).json()["benchmarks"]
+    assert len(final_b["quick_runs"]) >= 1
+    assert 10 <= final_b["quick_runs"][0]["score"] <= 100
+
+
+def test_starter_pack_comfyui_detection_fast_status_and_no_false_net_retry(tmp_path: Path, monkeypatch) -> None:
+    """Verify ComfyUI dir auto-detection never picks a missing drive, filesystem errors don't loop as
+    network disconnects, and /api/generate/status returns starter packs quickly without blocking on LLM/ComfyUI."""
+    import time
+    from clipforge import download_center as dc_mod
+    from clipforge import generator, platform_utils
+
+    # 1. FileNotFoundError (e.g. missing drive E:\) must NOT be misclassified as a network disconnect
+    assert dc_mod._is_network_exception(FileNotFoundError("No such drive E:\\")) is False
+    assert dc_mod._is_network_exception(PermissionError("Access denied")) is False
+    assert dc_mod._is_network_exception(ConnectionError("reset")) is True
+
+    # 2. resolve_default_comfyui_dir finds a ComfyUI directory with main.py + folder_paths.py
+    fake_comfy = tmp_path / "ComfyUINS" / "ComfyUI"
+    fake_comfy.mkdir(parents=True)
+    (fake_comfy / "main.py").write_text("# comfy\n", encoding="utf-8")
+    (fake_comfy / "folder_paths.py").write_text("# paths\n", encoding="utf-8")
+    monkeypatch.setenv("CLIPFORGE_COMFYUI_DIR", str(fake_comfy))
+    assert platform_utils.resolve_default_comfyui_dir() == fake_comfy
+    monkeypatch.delenv("CLIPFORGE_COMFYUI_DIR", raising=False)
+
+    # 3. 4x-UltraSharp.safetensors counts as ready for upscale_ultrasharp
+    up_dir = fake_comfy / "models" / "upscale_models"
+    up_dir.mkdir(parents=True)
+    (up_dir / "4x-UltraSharp.safetensors").write_bytes(b"\x00" * (2 * 1024 * 1024))
+    avail = generator.get_model_availability(fake_comfy)
+    assert avail["upscale_ultrasharp"]["ready"] is True
+
+    # 4. /api/generate/status must return starter_packs rapidly (< 1.5s) even when director cache is cold
+    ws = tmp_path / "ws_fast"
+    eng = ProjectEngine(workspace_dir=ws)
+    monkeypatch.setattr(web_server, "engine", eng)
+    monkeypatch.setitem(web_server._director_status_cache, "val", None)
+    monkeypatch.setitem(web_server._director_status_cache, "ts", 0.0)
+    client = TestClient(web_server.app)
+    token = re.search(r'<meta name="clipforge-token" content="([^"]+)"', client.get("/").text).group(1)
+    t0 = time.perf_counter()
+    r = client.get("/api/generate/status", headers={"X-ClipForge-Token": token})
+    dt = time.perf_counter() - t0
+    assert r.status_code == 200
+    assert len(r.json()["starter_packs"]) >= 4
+    assert dt < 2.0
+
+
+def test_multivendor_hardware_providers_and_honest_unavailable_telemetry(tmp_path: Path, monkeypatch) -> None:
+    """Verify NVIDIA, AMD, Intel, Apple, and generic DRM monitoring providers and honest None/Unavailable reporting."""
+    from clipforge.hardware_monitor import (
+        HardwareMonitor,
+        _AmdRocmSmiProvider,
+        _IntelXpuSmiProvider,
+        _LinuxDrmSysfsProvider,
+        _MacOsGpuProvider,
+        _NvidiaProvider,
+        _WindowsWddmProvider,
+        _empty_gpu_sample,
+        _finalize_gpu_sample,
+        _pick_primary_gpu,
+    )
+
+    # 1. NVIDIA nvidia-smi parser treats [N/A] / [Not Supported] honestly as None (never 0.0)
+    nv_parsed = _NvidiaProvider.parse_nvidia_smi_csv(
+        "NVIDIA GeForce RTX 4090, 42, 6144, 24564, 58, [N/A], 450.0, [Not Supported], 566.36\n"
+    )
+    assert len(nv_parsed) == 1
+    assert nv_parsed[0]["vendor"] == "NVIDIA"
+    assert nv_parsed[0]["provider"] == "nvidia-smi"
+    assert nv_parsed[0]["util_pct"] == 42.0
+    assert nv_parsed[0]["vram_total_mb"] == 24564.0
+    assert nv_parsed[0]["power_w"] is None
+    assert nv_parsed[0]["fan_pct"] is None
+    assert "power_w" in nv_parsed[0]["unavailable_notes"]
+
+    # 2. Linux DRM/sysfs provider: AMD (amdgpu), Intel (i915 without busy/VRAM), and Other DRM GPU
+    fake_drm = tmp_path / "drm"
+    # card0: Intel integrated GPU (no gpu_busy_percent, no dedicated VRAM -> must stay None!)
+    c0_dev = fake_drm / "card0" / "device"
+    c0_dev.mkdir(parents=True)
+    (c0_dev / "vendor").write_text("0x8086\n", encoding="utf-8")
+    (c0_dev / "uevent").write_text("DRIVER=i915\n", encoding="utf-8")
+    (c0_dev / "product_name").write_text("Intel UHD Graphics 770\n", encoding="utf-8")
+
+    # card1: AMD discrete Radeon RX 7900 XTX with full amdgpu sysfs + hwmon
+    c1_dev = fake_drm / "card1" / "device"
+    c1_hw = c1_dev / "hwmon" / "hwmon0"
+    c1_hw.mkdir(parents=True)
+    (c1_dev / "vendor").write_text("0x1002\n", encoding="utf-8")
+    (c1_dev / "uevent").write_text("DRIVER=amdgpu\n", encoding="utf-8")
+    (c1_dev / "product_name").write_text("AMD Radeon RX 7900 XTX\n", encoding="utf-8")
+    (c1_dev / "gpu_busy_percent").write_text("67\n", encoding="utf-8")
+    (c1_dev / "mem_info_vram_used").write_text(str(8 * 1024**3), encoding="utf-8")
+    (c1_dev / "mem_info_vram_total").write_text(str(24 * 1024**3), encoding="utf-8")
+    (c1_hw / "temp1_input").write_text("63000\n", encoding="utf-8")
+    (c1_hw / "power1_average").write_text("215000000\n", encoding="utf-8")
+    (c1_hw / "power1_cap").write_text("355000000\n", encoding="utf-8")
+    (c1_hw / "pwm1").write_text("128\n", encoding="utf-8")
+    (c1_hw / "pwm1_max").write_text("255\n", encoding="utf-8")
+
+    # card2: Other DRM GPU (ARM Panfrost)
+    c2_dev = fake_drm / "card2" / "device"
+    c2_dev.mkdir(parents=True)
+    (c2_dev / "vendor").write_text("0x13b5\n", encoding="utf-8")
+    (c2_dev / "uevent").write_text("DRIVER=panfrost\n", encoding="utf-8")
+    (c2_dev / "product_name").write_text("ARM Mali-G610\n", encoding="utf-8")
+
+    drm_gpus = _LinuxDrmSysfsProvider(drm_root=fake_drm).sample_all()
+    assert len(drm_gpus) == 3
+    by_vendor = {g["vendor"]: g for g in drm_gpus}
+
+    assert by_vendor["AMD"]["provider"] == "Linux DRM/sysfs (amdgpu)"
+    assert by_vendor["AMD"]["util_pct"] == 67.0
+    assert by_vendor["AMD"]["vram_total_mb"] == pytest.approx(24576.0, abs=1.0)
+    assert by_vendor["AMD"]["temp_c"] == 63.0
+    assert by_vendor["AMD"]["power_w"] == 215.0
+    assert by_vendor["AMD"]["power_limit_w"] == 355.0
+    assert by_vendor["AMD"]["fan_pct"] == pytest.approx(50.2, abs=0.5)
+
+    # Intel iGPU without sysfs busy/VRAM must return None (NEVER 0.0!)
+    assert by_vendor["Intel"]["provider"] == "Linux DRM/sysfs (i915)"
+    assert by_vendor["Intel"]["util_pct"] is None
+    assert by_vendor["Intel"]["vram_total_mb"] is None
+    assert by_vendor["Intel"]["vram_pct"] is None
+    assert by_vendor["Intel"]["temp_c"] is None
+
+    assert by_vendor["Other"]["provider"] == "Linux DRM/sysfs (panfrost)"
+    assert by_vendor["Other"]["util_pct"] is None
+
+    # Primary GPU selection must pick discrete AMD 24 GB over Intel UHD & Mali
+    primary = _pick_primary_gpu(drm_gpus)
+    assert primary is not None and primary["vendor"] == "AMD"
+
+    # 3. ROCm (rocm-smi & amd-smi) + Intel xpu-smi + Windows WDDM + macOS IOKit parsers
+    rocm = _AmdRocmSmiProvider.parse_rocm_smi_json(
+        json.dumps(
+            {
+                "card0": {
+                    "Card Series": "AMD Radeon RX 7800 XT",
+                    "GPU use (%)": "55",
+                    "VRAM Total Used Memory (B)": str(4 * 1024**3),
+                    "VRAM Total Memory (B)": str(16 * 1024**3),
+                    "Temperature (Sensor edge) (C)": "61.0",
+                    "Average Graphics Package Power (W)": "180.5",
+                }
+            }
+        )
+    )
+    assert len(rocm) == 1 and rocm[0]["vendor"] == "AMD" and rocm[0]["vram_pct"] == 25.0 and rocm[0]["fan_pct"] is None
+
+    xpu_devs = _IntelXpuSmiProvider.parse_xpu_smi_discovery(
+        json.dumps(
+            {
+                "device_list": [
+                    {
+                        "device_id": 0,
+                        "device_name": "Intel Arc A770 Graphics",
+                        "driver_version": "31.0.101",
+                        "memory_physical_size_byte": 16 * 1024**3,
+                    }
+                ]
+            }
+        )
+    )
+    xpu_sample = _IntelXpuSmiProvider.parse_xpu_smi_stats(
+        json.dumps(
+            {
+                "device_level": [
+                    {"metrics_type": "XPUM_STATS_GPU_UTILIZATION", "value": 34.5},
+                    {"metrics_type": "XPUM_STATS_MEMORY_USED", "value": 2048.0},
+                    {"metrics_type": "XPUM_STATS_GPU_CORE_TEMPERATURE", "value": 54.0},
+                ]
+            }
+        ),
+        xpu_devs[0],
+    )
+    assert xpu_sample is not None
+    assert xpu_sample["vendor"] == "Intel"
+    assert xpu_sample["util_pct"] == 34.5
+    assert xpu_sample["power_w"] is None  # Honestly None when absent
+
+    wddm = _WindowsWddmProvider.parse_windows_wddm_payload(
+        {
+            "adapters": [
+                {
+                    "name": "Intel(R) Arc(TM) A770 Graphics",
+                    "pnp_id": "PCI\\VEN_8086&DEV_56A0",
+                    "driver_version": "32.0.101.6078",
+                    "vram_bytes": 16 * 1024**3,
+                }
+            ],
+            "wddm_util_pct": 28.0,
+            "wddm_vram_used_mb": 3072.0,
+            "lhm_gpus": [],
+        }
+    )
+    assert len(wddm) == 1
+    assert wddm[0]["vendor"] == "Intel"
+    assert wddm[0]["provider"] == "Windows WDDM"
+    assert wddm[0]["vram_total_mb"] == pytest.approx(16384.0, abs=1.0)
+    assert wddm[0]["util_pct"] == 28.0
+    assert wddm[0]["temp_c"] is None
+    assert wddm[0]["power_w"] is None
+    assert "Windows WDDM" in wddm[0]["unavailable_notes"]["temp_c"]
+
+    mac_static = _MacOsGpuProvider.parse_system_profiler_json(
+        json.dumps({"SPDisplaysDataType": [{"sppci_model": "Apple M3 Max", "spdisplays_vendor": "sppci_vendor_apple"}]}),
+        unified_ram_mb=36864.0,
+    )
+    assert len(mac_static) == 1 and mac_static[0]["vendor"] == "Apple" and mac_static[0]["unified_memory"] is True
+    mac_io = _MacOsGpuProvider.parse_ioreg_performance_stats(
+        '"PerformanceStatistics" = {"Device Utilization %"=37,"In use system memory"=4294967296}'
+    )
+    assert mac_io["util_pct"] == 37.0 and mac_io["vram_used_mb"] == pytest.approx(4096.0, abs=1.0) and mac_io["temp_c"] is None
+
+    # 4. End-to-end HardwareMonitor with NO GPU / unavailable sensors: never fabricates 0.0 in readings or history!
+    class _UnavailableGpuMonitor:
+        def sample(self):
+            return _finalize_gpu_sample(_empty_gpu_sample()), []
+
+    mon_nogpu = HardwareMonitor(workspace_dir=tmp_path / "ws_nogpu", gpu_monitor=_UnavailableGpuMonitor())
+    mon_nogpu.sample_once(probe_temp=False)
+    snap = mon_nogpu.get_snapshot(include_compatibility=True)
+    assert snap["specs"]["gpu_available"] is False
+    assert snap["specs"]["gpu_provider"] == "None"
+    assert snap["specs"]["vram_total_gb"] is None
+    assert snap["readings"]["gpu_util_pct"] is None
+    assert snap["readings"]["vram_used_gb"] is None
+    assert snap["readings"]["vram_total_gb"] is None
+    assert snap["readings"]["vram_pct"] is None
+    assert snap["readings"]["gpu_temp_c"] is None
+    assert snap["readings"]["gpu_power_w"] is None
+    assert all(pt is None for pt in snap["history"]["gpu_util"])
+    assert all(pt is None for pt in snap["history"]["vram_pct"])
+
+    # 5. AMD 24GB GPU compatibility recognizes full VRAM and includes AMD backend note instead of falsely saying "Requires NVIDIA GPU"
+    class _FakeAmdMonitor:
+        def sample(self):
+            return by_vendor["AMD"], [
+                {
+                    "vendor": "AMD",
+                    "name": "AMD Radeon RX 7900 XTX",
+                    "provider": "Linux DRM/sysfs (amdgpu)",
+                    "driver_version": "amdgpu",
+                    "vram_total_mb": 24576.0,
+                    "is_discrete": True,
+                    "unified_memory": False,
+                    "is_primary": True,
+                }
+            ]
+
+    mon_amd = HardwareMonitor(workspace_dir=tmp_path / "ws_amd", gpu_monitor=_FakeAmdMonitor())
+    snap_amd = mon_amd.get_snapshot(include_compatibility=True)
+    assert snap_amd["specs"]["gpu_vendor"] == "AMD"
+    assert snap_amd["specs"]["gpu_provider"] == "Linux DRM/sysfs (amdgpu)"
+    compat_amd = mon_amd.build_model_compatibility(ram_gb_override=64.0)
+    wan_item = next(c for c in compat_amd if c["id"] == "wan22_i2v")
+    assert wan_item["status"] == "optimal"
+    assert wan_item["warning"] and "AMD" in wan_item["warning"]
+
+
+def test_clipforge_resource_manager_7tabs_safety_and_sanitized_diagnostics(tmp_path: Path, monkeypatch) -> None:
+    """Verify full ClipForge Resource Manager: unified snapshot, monitoring settings, active-job model
+    unload protection, safe process controls, interactive 7-verdict compatibility checker,
+    temp storage cleanup, diagnostics runner, and privacy-sanitized TXT/JSON/CSV exports."""
+    from clipforge import generator as gen_mod
+    from clipforge.hardware_monitor import HardwareMonitor
+    from clipforge.resource_manager import ResourceManager, sanitize_diagnostic_obj, sanitize_diagnostic_text
+
+    ws = tmp_path / "ws_rm"
+    eng = ProjectEngine(workspace_dir=ws)
+    mon = HardwareMonitor(workspace_dir=ws)
+    rm = ResourceManager(monitor=mon)
+
+    monkeypatch.setattr(web_server, "engine", eng)
+    monkeypatch.setattr(web_server, "hardware_monitor", mon)
+    monkeypatch.setattr(web_server, "resource_manager", rm)
+
+    client = TestClient(web_server.app)
+    token = re.search(r'<meta name="clipforge-token" content="([^"]+)"', client.get("/").text).group(1)
+    hdrs = {"X-ClipForge-Token": token}
+
+    # 1. Unified /api/resources/snapshot contains all 7-tab data sections
+    r_snap = client.get("/api/resources/snapshot?range=60s", headers=hdrs)
+    assert r_snap.status_code == 200
+    snap = r_snap.json()
+    for key in (
+        "specs",
+        "readings",
+        "detailed_hardware",
+        "ai_summary",
+        "health",
+        "models_state",
+        "processes_state",
+        "backends",
+        "dependencies",
+        "history_window",
+        "statistics",
+        "events",
+        "monitoring",
+        "telemetry_status",
+    ):
+        assert key in snap, f"Missing {key} in /api/resources/snapshot"
+    assert len(snap["backends"]) >= 8
+    assert len(snap["dependencies"]) >= 5
+
+    # 2. Monitoring settings persistence (refresh_ms, pause, ring_metric, units)
+    r_set = client.post(
+        "/api/resources/settings",
+        headers=hdrs,
+        json={"refresh_ms": 500, "paused": True, "ring_metric": "vram", "temp_unit": "F", "mem_unit": "GiB"},
+    )
+    assert r_set.status_code == 200
+    ms = r_set.json()["monitoring"]
+    assert ms["refresh_ms"] == 500 and ms["paused"] is True and ms["ring_metric"] == "vram" and ms["temp_unit"] == "F"
+    client.post("/api/resources/settings", headers=hdrs, json={"paused": False, "temp_unit": "C"})
+
+    # 3. Model pinning & strict active-job protection during unload-inactive
+    r_pin = client.post("/api/resources/models/z_image_turbo/pin", headers=hdrs, json={"pinned": True})
+    assert r_pin.status_code == 200 and "z_image_turbo" in r_pin.json()["pinned_models"]
+
+    active_job = gen_mod.job_manager.create("image", "z_image_turbo", "secret prompt text")
+    gen_mod.job_manager.update(active_job.id, status="running", progress_pct=40, message="Sampling step 4/10")
+    try:
+        r_unload_blocked = client.post("/api/resources/models/unload-inactive", headers=hdrs)
+        assert r_unload_blocked.status_code == 200
+        assert r_unload_blocked.json()["result"]["ok"] is False
+        assert r_unload_blocked.json()["result"]["protected_active"] is True
+    finally:
+        gen_mod.job_manager.update(active_job.id, status="canceled", message="Done test")
+
+    # 4. Safe process control refuses terminating ClipForge server or arbitrary PIDs
+    r_refuse = client.post(
+        "/api/resources/processes/svc:clipforge:99999/action",
+        headers=hdrs,
+        json={"action": "force_stop", "confirmed": True},
+    )
+    assert r_refuse.status_code == 200 and r_refuse.json()["result"]["ok"] is False
+
+    # 5. Interactive Compatibility Checker returns structured verdicts across hardware scenarios
+    ev_fit = rm.evaluate_model_compatibility(
+        "z_image_turbo",
+        resolution="1024x1024",
+        batch_size=1,
+        vram_gb_override=24.0,
+        free_vram_gb_override=20.0,
+        ram_gb_override=64.0,
+        free_disk_gb_override=120.0,
+        vendor_override="NVIDIA",
+        missing_comfy_override=False,
+    )
+    assert ev_fit["verdict"] == "likely_compatible"
+
+    ev_tight = rm.evaluate_model_compatibility(
+        "wan22_i2v",
+        resolution="1280x720",
+        batch_size=2,
+        vram_gb_override=12.0,
+        free_vram_gb_override=10.0,
+        ram_gb_override=32.0,
+        free_disk_gb_override=120.0,
+        vendor_override="NVIDIA",
+        missing_comfy_override=False,
+    )
+    assert ev_tight["verdict"] in ("low_memory_alt_recommended", "compatible_with_adjustments")
+    assert len(ev_tight["recommendations"]) >= 1
+
+    ev_oom = rm.evaluate_model_compatibility(
+        "ltx23",
+        vram_gb_override=4.0,
+        free_vram_gb_override=3.0,
+        ram_gb_override=16.0,
+        vendor_override="NVIDIA",
+        missing_comfy_override=False,
+    )
+    assert ev_oom["verdict"] == "insufficient_resources"
+
+    ev_nogpu = rm.evaluate_model_compatibility("wan22_i2v", vram_gb_override=0.0, missing_comfy_override=False)
+    assert ev_nogpu["verdict"] == "unsupported"
+
+    ev_dep = rm.evaluate_model_compatibility("wan22_i2v", vram_gb_override=24.0, missing_comfy_override=True)
+    assert ev_dep["verdict"] == "missing_dependencies"
+
+    r_chk = client.post(
+        "/api/resources/compatibility/check",
+        headers=hdrs,
+        json={"model_id": "z_image_turbo", "resolution": "1024x1024", "batch_size": 1, "enable_offload": False},
+    )
+    assert r_chk.status_code == 200 and r_chk.json()["evaluation"]["verdict"]
+
+    # 6. Safe temp storage cleanup
+    tmp_dir = ws / "temp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    (tmp_dir / "scratch_preview.bin").write_bytes(b"\x00" * 65536)
+    r_clean = client.post("/api/resources/storage/clean-temp", headers=hdrs)
+    assert r_clean.status_code == 200 and r_clean.json()["result"]["removed_files"] >= 1
+
+    # 7. Diagnostics run + Privacy-Sanitized Exports (TXT, JSON, CSV)
+    r_diag = client.post("/api/resources/diagnostics/run", headers=hdrs)
+    assert r_diag.status_code == 200 and len(r_diag.json()["report"]["checks"]) >= 5
+
+    sanitized_s = sanitize_diagnostic_text(f"Path: {Path.home() / 'secret'} token=abcdef1234567890")
+    assert "<USER_HOME>" in sanitized_s and "abcdef1234567890" not in sanitized_s
+    sanitized_o = sanitize_diagnostic_obj({"prompt": "my private prompt", "api_key": "sk-123456789012345"})
+    assert sanitized_o["prompt"] == "<REDACTED>" and sanitized_o["api_key"] == "<REDACTED>"
+
+    for fmt, ctype in (("json", "application/json"), ("txt", "text/plain"), ("csv", "text/csv")):
+        r_exp = client.get(f"/api/resources/diagnostics/export?format={fmt}&range=60s", headers=hdrs)
+        assert r_exp.status_code == 200
+        assert ctype in r_exp.headers.get("content-type", "")
+        assert str(Path.home()) not in r_exp.text
+        assert token not in r_exp.text
+
+    # 8. Clear history & events
+    r_clr = client.post("/api/resources/history/clear", headers=hdrs)
+    assert r_clr.status_code == 200
+
+
+
+
+
+
+
+
 
 
 

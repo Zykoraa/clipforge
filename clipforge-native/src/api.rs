@@ -48,6 +48,34 @@ pub enum ApiCommand {
     StartComfyUi,
     DownloadModel(String),
     CancelDownload(String),
+    ClearFinishedDownloads,
+    PauseDownload(String),
+    ResumeDownload(String),
+    CancelDownloadTask { task_id: String, delete_partial: bool },
+    RetryDownload(String),
+    PauseAllDownloads,
+    ResumeAllDownloads,
+    ReorderDownload { task_id: String, direction: String },
+    UpdateDownloadSettings(Value),
+    SetDownloadShutdown { enabled: Option<bool>, cancel_countdown: bool },
+    ClearDownloadHistory,
+    RemoveDownloadHistoryItem(String),
+    OpenDownloadFolder(String),
+    RefreshHardware,
+    RefreshResources { range: String },
+    FreeHardwareMemory,
+    UpdateHardwareProfile(Value),
+    UpdateMonitoringSettings(Value),
+    UnloadInactiveModels,
+    PinModel { model_id: String, pinned: bool },
+    CheckModelCompat(Value),
+    ProcessAction { proc_id: String, action: String, confirmed: bool },
+    CleanTempStorage,
+    RunDiagnostics,
+    ExportDiagnostics { format: String, range: String },
+    ClearResourceHistory,
+    RunHardwareBenchmark,
+    ClearHardwareBenchmarks,
     DownloadStarterPack(String),
     SearchCivitai {
         query: String,
@@ -101,6 +129,9 @@ pub enum ApiCommand {
 pub enum ApiEvent {
     StateUpdated(ProjectSummary),
     GenStatusUpdated(GeneratorStatus),
+    HardwareUpdated(HardwareSnapshot),
+    CompatChecked(InteractiveCompatResult),
+    DiagnosticsExported { filename: String, content: String },
     SfxCatalogLoaded(Vec<SfxItem>),
     WsConnected(bool),
     Toast { message: String, kind: ToastKind },
@@ -195,20 +226,47 @@ impl ApiBridge {
             });
         }
 
-        // 3. HTTP Command Dispatcher (spawns short-lived threads for slow ops so UI never blocks!)
+        // 3. HTTP Command Dispatcher (reuses shared HTTP client + in-flight polling guards!)
         {
             let base_url = Arc::new(base_url);
             let token = Arc::new(token);
             let ev_tx = ev_tx.clone();
             let ctx = ctx.clone();
+            let res_inflight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let gen_inflight = Arc::new(std::sync::atomic::AtomicBool::new(false));
             std::thread::spawn(move || {
+                use std::sync::atomic::Ordering;
                 while let Ok(cmd) = cmd_rx.recv() {
+                    let is_res_poll = matches!(cmd, ApiCommand::RefreshResources { .. } | ApiCommand::RefreshHardware);
+                    let is_gen_poll = matches!(cmd, ApiCommand::RefreshGenStatus);
+                    if is_res_poll
+                        && res_inflight
+                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                            .is_err()
+                    {
+                        continue;
+                    }
+                    if is_gen_poll
+                        && gen_inflight
+                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                            .is_err()
+                    {
+                        continue;
+                    }
                     let base_url = Arc::clone(&base_url);
                     let token = Arc::clone(&token);
                     let ev_tx = ev_tx.clone();
                     let ctx = ctx.clone();
+                    let res_flag = Arc::clone(&res_inflight);
+                    let gen_flag = Arc::clone(&gen_inflight);
                     std::thread::spawn(move || {
                         execute_command(&base_url, &token, cmd, &ev_tx);
+                        if is_res_poll {
+                            res_flag.store(false, Ordering::Release);
+                        }
+                        if is_gen_poll {
+                            gen_flag.store(false, Ordering::Release);
+                        }
                         ctx.request_repaint();
                     });
                 }
@@ -304,12 +362,22 @@ fn decode_image_file(path: &Path, max_dim: u32) -> Option<ColorImage> {
     Some(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
 }
 
-fn make_client(timeout_sec: u64) -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(timeout_sec))
-        .build()
-        .unwrap_or_else(|_| reqwest::blocking::Client::new())
+static SHARED_HTTP_CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+
+fn shared_client() -> &'static reqwest::blocking::Client {
+    SHARED_HTTP_CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .pool_max_idle_per_host(8)
+            .timeout(Duration::from_secs(60))
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new())
+    })
+}
+
+fn make_client(_timeout_sec: u64) -> reqwest::blocking::Client {
+    // Reuses a single global Tokio runtime & connection pool via Arc clone.
+    shared_client().clone()
 }
 
 fn api_error(resp: reqwest::blocking::Response) -> String {
@@ -346,9 +414,9 @@ fn post_json_val(
     body: &Value,
     timeout_sec: u64,
 ) -> Result<Value, String> {
-    let client = make_client(timeout_sec);
-    let resp = client
+    let resp = shared_client()
         .post(format!("{base}{path}"))
+        .timeout(Duration::from_secs(timeout_sec))
         .header("X-ClipForge-Token", tok)
         .json(body)
         .send()
@@ -360,9 +428,9 @@ fn post_json_val(
 }
 
 fn patch_json_val(base: &str, tok: &str, path: &str, body: &Value) -> Result<Value, String> {
-    let client = make_client(60);
-    let resp = client
+    let resp = shared_client()
         .patch(format!("{base}{path}"))
+        .timeout(Duration::from_secs(60))
         .header("X-ClipForge-Token", tok)
         .json(body)
         .send()
@@ -374,9 +442,9 @@ fn patch_json_val(base: &str, tok: &str, path: &str, body: &Value) -> Result<Val
 }
 
 fn get_json_val(base: &str, tok: &str, path: &str, timeout_sec: u64) -> Result<Value, String> {
-    let client = make_client(timeout_sec);
-    let resp = client
+    let resp = shared_client()
         .get(format!("{base}{path}"))
+        .timeout(Duration::from_secs(timeout_sec))
         .header("X-ClipForge-Token", tok)
         .send()
         .map_err(|e| e.to_string())?;
@@ -387,9 +455,9 @@ fn get_json_val(base: &str, tok: &str, path: &str, timeout_sec: u64) -> Result<V
 }
 
 fn delete_json_val(base: &str, tok: &str, path: &str) -> Result<Value, String> {
-    let client = make_client(60);
-    let resp = client
+    let resp = shared_client()
         .delete(format!("{base}{path}"))
+        .timeout(Duration::from_secs(60))
         .header("X-ClipForge-Token", tok)
         .send()
         .map_err(|e| e.to_string())?;
@@ -677,6 +745,322 @@ fn execute_command(base: &str, tok: &str, cmd: ApiCommand, tx: &Sender<ApiEvent>
                 Err(e) => emit_err(tx, e),
             }
         }
+        ApiCommand::ClearFinishedDownloads => {
+            match post_json_val(base, tok, "/api/downloads/clear-finished", &json!({}), 15) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::PauseDownload(task_id) => {
+            let p = format!("/api/downloads/{}/pause", urlencoding::encode(&task_id));
+            match post_json_val(base, tok, &p, &json!({}), 20) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::ResumeDownload(task_id) => {
+            let p = format!("/api/downloads/{}/resume", urlencoding::encode(&task_id));
+            match post_json_val(base, tok, &p, &json!({}), 20) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::CancelDownloadTask { task_id, delete_partial } => {
+            let p = format!("/api/downloads/{}/cancel", urlencoding::encode(&task_id));
+            match post_json_val(base, tok, &p, &json!({ "delete_partial": delete_partial }), 20) {
+                Ok(_) => {
+                    let _ = tx.send(ApiEvent::Toast {
+                        message: format!("Canceled download ({task_id})."),
+                        kind: ToastKind::Warning,
+                    });
+                    execute_command(base, tok, ApiCommand::RefreshGenStatus, tx);
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::RetryDownload(task_id) => {
+            let p = format!("/api/downloads/{}/retry", urlencoding::encode(&task_id));
+            match post_json_val(base, tok, &p, &json!({}), 20) {
+                Ok(_) => {
+                    emit_ok(tx, format!("Retrying download ({task_id})."));
+                    execute_command(base, tok, ApiCommand::RefreshGenStatus, tx);
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::PauseAllDownloads => {
+            match post_json_val(base, tok, "/api/downloads/pause-all", &json!({}), 20) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::ResumeAllDownloads => {
+            match post_json_val(base, tok, "/api/downloads/resume-all", &json!({}), 20) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::ReorderDownload { task_id, direction } => {
+            match post_json_val(
+                base,
+                tok,
+                "/api/downloads/reorder",
+                &json!({ "task_id": task_id, "direction": direction }),
+                15,
+            ) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::UpdateDownloadSettings(body) => {
+            match post_json_val(base, tok, "/api/downloads/settings", &body, 20) {
+                Ok(_) => {
+                    emit_ok(tx, "Updated download manager settings.");
+                    execute_command(base, tok, ApiCommand::RefreshGenStatus, tx);
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::SetDownloadShutdown { enabled, cancel_countdown } => {
+            match post_json_val(
+                base,
+                tok,
+                "/api/downloads/shutdown",
+                &json!({ "enabled": enabled, "cancel_countdown": cancel_countdown }),
+                15,
+            ) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::ClearDownloadHistory => {
+            match post_json_val(base, tok, "/api/downloads/history/clear", &json!({}), 15) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::RemoveDownloadHistoryItem(entry_id) => {
+            let p = format!("/api/downloads/history/{}", urlencoding::encode(&entry_id));
+            match delete_json_val(base, tok, &p) {
+                Ok(_) => execute_command(base, tok, ApiCommand::RefreshGenStatus, tx),
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::OpenDownloadFolder(path) => {
+            match post_json_val(base, tok, "/api/downloads/open-folder", &json!({ "path": path }), 15) {
+                Ok(_) => {}
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::RefreshHardware => {
+            if let Ok(v) = get_json_val(base, tok, "/api/resources/snapshot?range=60s", 10) {
+                if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(v) {
+                    let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                }
+            }
+        }
+        ApiCommand::RefreshResources { range } => {
+            let p = format!("/api/resources/snapshot?range={}", urlencoding::encode(&range));
+            if let Ok(v) = get_json_val(base, tok, &p, 10) {
+                if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(v) {
+                    let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                }
+            }
+        }
+        ApiCommand::UpdateMonitoringSettings(body) => {
+            match post_json_val(base, tok, "/api/resources/settings", &body, 15) {
+                Ok(v) => {
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::UnloadInactiveModels => {
+            match post_json_val(base, tok, "/api/resources/models/unload-inactive", &json!({}), 20) {
+                Ok(v) => {
+                    let ok = v.get("result").and_then(|r| r.get("ok")).and_then(|b| b.as_bool()).unwrap_or(false);
+                    let msg = v.get("result").and_then(|r| r.get("message")).and_then(|s| s.as_str()).unwrap_or("Requested model unload.").to_string();
+                    if ok { emit_ok(tx, msg); } else { let _ = tx.send(ApiEvent::Toast { message: msg, kind: ToastKind::Warning }); }
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::PinModel { model_id, pinned } => {
+            let p = format!("/api/resources/models/{}/pin", urlencoding::encode(&model_id));
+            match post_json_val(base, tok, &p, &json!({ "pinned": pinned }), 15) {
+                Ok(v) => {
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::CheckModelCompat(body) => {
+            match post_json_val(base, tok, "/api/resources/compatibility/check", &body, 15) {
+                Ok(v) => {
+                    if let Some(ev) = v.get("evaluation") {
+                        if let Ok(res) = serde_json::from_value::<InteractiveCompatResult>(ev.clone()) {
+                            let _ = tx.send(ApiEvent::CompatChecked(res));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::ProcessAction { proc_id, action, confirmed } => {
+            let p = format!("/api/resources/processes/{}/action", urlencoding::encode(&proc_id));
+            match post_json_val(base, tok, &p, &json!({ "action": action, "confirmed": confirmed }), 15) {
+                Ok(v) => {
+                    let ok = v.get("result").and_then(|r| r.get("ok")).and_then(|b| b.as_bool()).unwrap_or(false);
+                    let msg = v.get("result").and_then(|r| r.get("message")).and_then(|s| s.as_str()).unwrap_or("Action applied.").to_string();
+                    if ok {
+                        emit_ok(tx, msg);
+                    } else {
+                        let _ = tx.send(ApiEvent::Toast { message: msg, kind: ToastKind::Warning });
+                    }
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::CleanTempStorage => {
+            match post_json_val(base, tok, "/api/resources/storage/clean-temp", &json!({}), 20) {
+                Ok(v) => {
+                    let mb = v.get("result").and_then(|r| r.get("freed_mb")).and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    emit_ok(tx, format!("Cleaned temporary storage ({mb:.1} MB freed)."));
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::RunDiagnostics => {
+            match post_json_val(base, tok, "/api/resources/diagnostics/run", &json!({}), 30) {
+                Ok(v) => {
+                    let passed = v.get("report").and_then(|r| r.get("passed")).and_then(|x| x.as_u64()).unwrap_or(0);
+                    let warns = v.get("report").and_then(|r| r.get("warnings")).and_then(|x| x.as_u64()).unwrap_or(0);
+                    emit_ok(tx, format!("Diagnostics finished: {passed} passed, {warns} warnings."));
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::ExportDiagnostics { format, range } => {
+            let client = make_client(20);
+            let url = format!(
+                "{base}/api/resources/diagnostics/export?format={}&range={}",
+                urlencoding::encode(&format),
+                urlencoding::encode(&range)
+            );
+            match client.get(url).header("X-ClipForge-Token", tok).send() {
+                Ok(r) if r.status().is_success() => {
+                    if let Ok(txt) = r.text() {
+                        let fname = format!("clipforge_diagnostics.{format}");
+                        let _ = tx.send(ApiEvent::DiagnosticsExported { filename: fname, content: txt });
+                        emit_ok(tx, format!("Prepared sanitized {format} diagnostic report."));
+                    }
+                }
+                Ok(r) => emit_err(tx, api_error(r)),
+                Err(e) => emit_err(tx, e.to_string()),
+            }
+        }
+        ApiCommand::ClearResourceHistory => {
+            match post_json_val(base, tok, "/api/resources/history/clear", &json!({}), 15) {
+                Ok(v) => {
+                    emit_ok(tx, "Cleared historical telemetry and system event log.");
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::FreeHardwareMemory => {
+            match post_json_val(base, tok, "/api/hardware/free-memory", &json!({}), 20) {
+                Ok(v) => {
+                    let freed = v
+                        .get("result")
+                        .and_then(|r| r.get("freed_vram_mb"))
+                        .and_then(|x| x.as_f64())
+                        .unwrap_or(0.0);
+                    let msg = if freed >= 50.0 {
+                        format!("Freed {:.1} GB VRAM (ComfyUI cache cleared).", freed / 1024.0)
+                    } else {
+                        "Requested ComfyUI VRAM & model cache cleanup.".into()
+                    };
+                    emit_ok(tx, msg);
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::UpdateHardwareProfile(body) => {
+            match post_json_val(base, tok, "/api/hardware/profile", &body, 15) {
+                Ok(v) => {
+                    emit_ok(tx, "Updated performance profile & memory settings.");
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::RunHardwareBenchmark => {
+            match post_json_val(base, tok, "/api/hardware/benchmark/run", &json!({}), 15) {
+                Ok(v) => {
+                    emit_ok(tx, "Running quick hardware benchmark (~4s)...");
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
+        ApiCommand::ClearHardwareBenchmarks => {
+            match post_json_val(base, tok, "/api/hardware/benchmark/clear", &json!({}), 15) {
+                Ok(v) => {
+                    if let Some(h) = v.get("hardware") {
+                        if let Ok(hw) = serde_json::from_value::<HardwareSnapshot>(h.clone()) {
+                            let _ = tx.send(ApiEvent::HardwareUpdated(hw));
+                        }
+                    }
+                }
+                Err(e) => emit_err(tx, e),
+            }
+        }
         ApiCommand::DownloadStarterPack(pack_id) => {
             let p = format!("/api/starter-pack/{}/download", urlencoding::encode(&pack_id));
             match post_json_val(base, tok, &p, &json!({}), 30) {
@@ -729,17 +1113,18 @@ fn execute_command(base: &str, tok: &str, cmd: ApiCommand, tx: &Sender<ApiEvent>
         ApiCommand::InstallCivitai(body) => {
             match post_json_val(base, tok, "/api/civitai/install", &body, 30) {
                 Ok(v) => {
-                    let fname = v
-                        .get("download")
-                        .and_then(|d| d.get("filename"))
+                    let dl = v.get("download");
+                    let fname = dl
+                        .and_then(|d| d.get("current_file").or_else(|| d.get("filename")).or_else(|| d.get("name")))
                         .and_then(|x| x.as_str())
+                        .filter(|s| !s.is_empty())
                         .unwrap_or("model");
-                    let sub = v
-                        .get("download")
-                        .and_then(|d| d.get("target_subdir"))
+                    let dest = dl
+                        .and_then(|d| d.get("destination_dir").or_else(|| d.get("target_subdir")))
                         .and_then(|x| x.as_str())
+                        .filter(|s| !s.is_empty())
                         .unwrap_or("models");
-                    emit_ok(tx, format!("Installing {fname} → ComfyUI/models/{sub}/"));
+                    emit_ok(tx, format!("Queued CivitAI install: {fname} → {dest}"));
                     execute_command(base, tok, ApiCommand::RefreshGenStatus, tx);
                 }
                 Err(e) => emit_err(tx, e),
@@ -1038,7 +1423,7 @@ fn execute_command(base: &str, tok: &str, cmd: ApiCommand, tx: &Sender<ApiEvent>
                         let bypass = if r.refusal_bypassed { " (refusal bypassed!)" } else { "" };
                         let msg = if let Some(mname) = r.source.strip_prefix("local_llm:") {
                             let short = mname.split('/').last().unwrap_or(mname);
-                            let short_lbl = if short.len() > 36 { &short[..36] } else { short };
+                            let short_lbl: String = short.chars().take(36).collect();
                             format!("✨ Rewrote prompt using local AI ({short_lbl}){bypass}")
                         } else {
                             format!("Expanded prompt via {}{bypass}", r.source)
@@ -1121,6 +1506,7 @@ fn execute_command(base: &str, tok: &str, cmd: ApiCommand, tx: &Sender<ApiEvent>
                 Ok(f) => f,
                 Err(e) => {
                     emit_err(tx, format!("Cannot read photo: {e}"));
+                    let _ = tx.send(ApiEvent::ActionDone("save_cast".into()));
                     return;
                 }
             };
@@ -1129,6 +1515,7 @@ fn execute_command(base: &str, tok: &str, cmd: ApiCommand, tx: &Sender<ApiEvent>
                     Ok(f) => f,
                     Err(e) => {
                         emit_err(tx, format!("Cannot read voice clip: {e}"));
+                        let _ = tx.send(ApiEvent::ActionDone("save_cast".into()));
                         return;
                     }
                 };
